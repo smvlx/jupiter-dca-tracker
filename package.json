@@ -4,9 +4,10 @@
   "description": "Tracks Jupiter DCA transactions and sends notifications via Telegram",
   "main": "dist/index.js",
   "scripts": {
-    "start": "ts-node src/index.ts",
+    "start": "node dist/index.js",
     "build": "tsc",
-    "dev": "nodemon --watch 'src/**/*.ts' --exec 'ts-node' src/index.ts"
+    "dev": "nodemon --watch 'src/**/*.ts' --exec 'ts-node' src/index.ts",
+    "postinstall": "npm run build"
   },
   "dependencies": {
     "@solana/web3.js": "^1.78.0",
@@ -18,9 +19,12 @@
   "devDependencies": {
     "@types/node": "^20.4.2",
     "@types/node-telegram-bot-api": "^0.61.6",
+    "@types/express": "^4.17.13",
     "nodemon": "^3.0.1",
     "ts-node": "^10.9.1",
-    "typescript": "^5.1.6",
-    "@types/express": "^4.17.13"
+    "typescript": "^5.1.6"
+  },
+  "engines": {
+    "node": "14.x"
   }
 }
