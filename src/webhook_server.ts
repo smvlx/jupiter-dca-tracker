@@ -11,7 +11,7 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   app.post('/', (req, reply) => {
-    console.log("Received webhook payload:", JSON.stringify(req.body, null, 2));
+    //console.log("Received webhook payload:", JSON.stringify(req.body, null, 2));
 
     const payload = req.body;
 
@@ -33,7 +33,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       tx.instructions.forEach((instruction: any) => {
         if (instruction.programId === DCA_PROGRAM_ID && 
             (instruction.parsed.type === 'openDca' || instruction.parsed.type === 'openDcaV2')) {
-          console.log(`Found DCA instruction: ${instruction.parsed.type}`);
+          //console.log(`Found DCA instruction: ${instruction.parsed.type}`);
           
           const info = instruction.parsed.info;
           const dcaEvent: DcaEvent = {
@@ -48,7 +48,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
             createdAt: tx.blockTime * 1000
           };
 
-          console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+          //console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
           sendTelegramNotification(dcaEvent);
         }
       });
@@ -69,7 +69,7 @@ Transaction: https://solscan.io/tx/${event.signature}
 `;
       telegramNotifier.sendNotification(message);
     } else {
-      console.log('DCA event not involving SOL as input, skipping notification');
+      //console.log('DCA event not involving SOL as input, skipping notification');
     }
   }
 
