@@ -15,7 +15,7 @@ export function startWebhookServer(port: number, callback: (event: DcaEvent) => 
   });
 
   app.post('/webhook', (req, res) => {
-    console.log('Received webhook payload');
+    console.log('Received webhook payload:', JSON.stringify(req.body, null, 2));
     
     const transactions = Array.isArray(req.body) ? req.body : [req.body];
     
