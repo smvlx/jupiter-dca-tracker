@@ -7,14 +7,20 @@ export class TelegramNotifier {
   constructor(token: string, chatId: string) {
     this.bot = new TelegramBot(token, { polling: true });
     this.chatId = chatId;
+    console.log('TelegramNotifier initialized with chat ID:', chatId);
   }
 
   async sendNotification(message: string) {
     try {
-      await this.bot.sendMessage(this.chatId, message);
-      console.log('Telegram notification sent successfully');
+      console.log('Attempting to send Telegram notification');
+      const result = await this.bot.sendMessage(this.chatId, message);
+      console.log('Telegram notification sent successfully', result);
     } catch (error) {
       console.error('Failed to send Telegram notification:', error);
+      if (error instanceof Error) {
+        console.error('Error message:', error.message);
+        console.error('Error stack:', error.stack);
+      }
     }
   }
 }
