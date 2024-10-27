@@ -40,7 +40,8 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   });
 
   function processTransaction(tx: any) {
-    console.log(`Processing transaction: ${tx.signature}`);
+    tx = tx.transaction
+    console.log(`Processing transaction: ${tx.transaction.signatures[0]}`);
     if (tx.instructions && Array.isArray(tx.instructions)) {
       tx.instructions.forEach((instruction: any) => {
         if (instruction.programId === DCA_PROGRAM_ID && 
@@ -49,7 +50,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
           
           const info = instruction.parsed.info;
           const dcaEvent: DcaEvent = {
-            signature: tx.signature,
+            signature: tx.transaction.signatures[0],
             userKey: new PublicKey(info.user),
             dcaKey: new PublicKey(info.dca),
             inDeposited: BigInt(info.inAmount),
