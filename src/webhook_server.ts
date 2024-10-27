@@ -42,7 +42,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   function processTransaction(tx: any) {
     tx = tx.transaction
     console.log(`Processing transaction: ${tx.transaction.signatures[0]}`);
-    console.log(tx.instructions)
+    console.log(tx)
     if (tx.instructions && Array.isArray(tx.instructions)) {
       tx.instructions.forEach((instruction: any) => {
         if (instruction.programId === DCA_PROGRAM_ID) {
