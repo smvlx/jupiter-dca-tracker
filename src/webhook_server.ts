@@ -24,6 +24,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
   app.post('/webhook', async (req, reply) => {
     console.log("Received webhook payload");
+    console.log("Payload structure:", JSON.stringify(req.body, null, 2));
 
     const payload = req.body;
 
@@ -45,17 +46,32 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   });
 
   async function processTransaction(tx: any) {
-    tx = tx.transaction;
-    console.log(`Processing transaction: ${tx.transaction.signatures[0]}`);
-    
-    if (tx.instructions && Array.isArray(tx.instructions)) {
-      for (const instruction of tx.instructions) {
-        if (instruction.programId === DCA_PROGRAM_ID) {
-          console.log(`Found DCA instruction: ${instruction.parsed.type}`);
+    console.log('Processing transaction data:', JSON.stringify(tx, null, 2));
+
+    try {
+      // Check if the transaction has instructions array
+      const instructions = tx.instructions || (tx.transaction && tx.transaction.instructions);
+      
+      if (!instructions || !Array.isArray(instructions)) {
+        console.log('No instructions array found in transaction');
+        return;
+      }
+
+      for (const instruction of instructions) {
+        console.log('Processing instruction:', JSON.stringify(instruction, null, 2));
+        
+        if (instruction.program === DCA_PROGRAM_ID || instruction.programId === DCA_PROGRAM_ID) {
+          console.log('Found DCA instruction');
           
-          const info = instruction.parsed.info;
+          // Handle both parsed.info and direct info structures
+          const info = instruction.parsed?.info || instruction.info;
+          if (!info) {
+            console.log('No instruction info found');
+            continue;
+          }
+
           const dcaEvent: DcaEvent = {
-            signature: tx.transaction.signatures[0],
+            signature: tx.signature || tx.transaction?.signatures?.[0],
             userKey: new PublicKey(info.user),
             dcaKey: new PublicKey(info.dca),
             inDeposited: BigInt(info.inAmount),
@@ -63,13 +79,16 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
             outputMint: new PublicKey(info.outputMint),
             cycleFrequency: parseInt(info.cycleFrequency),
             inAmountPerCycle: BigInt(info.inAmountPerCycle),
-            createdAt: tx.blockTime * 1000
+            createdAt: tx.blockTime ? tx.blockTime * 1000 : Date.now()
           };
 
           console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
           await sendTelegramNotification(dcaEvent);
         }
       }
+    } catch (error) {
+      console.error('Error processing transaction:', error);
+      console.error('Transaction data:', JSON.stringify(tx, null, 2));
     }
   }
 
@@ -82,6 +101,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       
       const outputToken = event.outputMint.toBase58();
       const tokenCount = await redisService.incrementTokenCount(outputToken);
+      console.log(`Token count for ${outputToken}: ${tokenCount}`);
 
       const message = `
 New SOL DCA opened:
@@ -97,6 +117,9 @@ Times this token was DCA'd into: ${tokenCount}
       await telegramNotifier.sendNotification(message);
     } else {
       console.log('DCA event not meeting criteria, skipping notification');
+      console.log('Input mint:', event.inputMint.toBase58());
+      console.log('Amount:', event.inDeposited.toString());
+      console.log('Output mint:', event.outputMint.toBase58());
     }
   }
 
