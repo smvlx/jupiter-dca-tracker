@@ -47,26 +47,24 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
   async function processTransaction(tx: any) {
     try {
-      // Check if this is a DCA program transaction
-      const dcaInstruction = tx.instructions?.find((ix: any) => 
-        ix.program === 'dca' && 
-        (ix.parsed?.type === 'openDca' || ix.parsed?.type === 'openDcaV2')
-      );
+      // Check for DCA events in sfm_meta
+      const dcaEvents = tx.sfm_meta?.events?.[DCA_PROGRAM_ID] || [];
+      const openEvent = dcaEvents.find((event: any) => event.name === 'Opened');
 
-      if (dcaInstruction) {
-        console.log('Found DCA instruction:', dcaInstruction.parsed.type);
+      if (openEvent) {
+        console.log('Found DCA Open event:', openEvent);
         
-        const info = dcaInstruction.parsed.info;
+        const data = openEvent.data;
         const dcaEvent: DcaEvent = {
           signature: tx.transaction.signatures[0],
-          userKey: new PublicKey(info.user),
-          dcaKey: new PublicKey(info.dca),
-          inDeposited: BigInt(info.inAmount),
-          inputMint: new PublicKey(info.inputMint),
-          outputMint: new PublicKey(info.outputMint),
-          cycleFrequency: parseInt(info.cycleFrequency),
-          inAmountPerCycle: BigInt(info.inAmountPerCycle),
-          createdAt: tx.blockTime ? tx.blockTime * 1000 : Date.now()
+          userKey: new PublicKey(data.userKey),
+          dcaKey: new PublicKey(data.dcaKey),
+          inDeposited: BigInt(data.inDeposited),
+          inputMint: new PublicKey(data.inputMint),
+          outputMint: new PublicKey(data.outputMint),
+          cycleFrequency: parseInt(data.cycleFrequency),
+          inAmountPerCycle: BigInt(data.inAmountPerCycle),
+          createdAt: parseInt(data.createdAt) * 1000
         };
 
         console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
