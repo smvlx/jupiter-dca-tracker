@@ -24,7 +24,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   const redisService = new RedisService();
   const birdeyeService = new BirdeyeService();
 
-  app.post('/webhook', async (req, reply) => {
+  app.post('/', async (req, reply) => {
     const payload = req.body;
 
     if (Array.isArray(payload)) {
@@ -99,14 +99,19 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
         ? `Every ${Math.round(frequencyInHours * 60)} minutes`
         : `Every ${frequencyInHours.toFixed(2)} hours`;
 
+      const totalBuys = Math.floor(Number(event.inDeposited) / Number(event.inAmountPerCycle));
+
+      const headerEmoji = tokenCount > 5 ? '🔥' : '🔄';
+
       const message = `
 ━━━━━━━━━━━━━━━━━━━━━━
-🔄 *New SOL DCA Position*
+${headerEmoji} *New SOL DCA Position*
 
 👤 *Wallet:* \`${event.userKey.toBase58()}\`
 
 💰 *Amount:* ${(Number(event.inDeposited) / 1e9).toFixed(2)} SOL ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
 ⏱ *Frequency:* ${frequencyText}
+🎯 *Total Buys:* ${totalBuys}
 📊 *DCA Count:* #${tokenCount} for this token
 ${tokenInfo ? `💎 *Market Cap:* $${(tokenInfo.mc / 1000000).toFixed(2)}M` : ''}
 ${tokenFullInfo ? `📈 *24h Change:* ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
