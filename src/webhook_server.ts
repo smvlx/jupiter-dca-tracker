@@ -24,7 +24,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   const redisService = new RedisService();
   const birdeyeService = new BirdeyeService();
 
-  app.post('/', async (req, reply) => {
+  app.post('/webhook', async (req, reply) => {
     const payload = req.body;
 
     if (Array.isArray(payload)) {
