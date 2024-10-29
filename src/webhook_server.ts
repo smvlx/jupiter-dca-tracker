@@ -9,8 +9,8 @@ app.use(express.json());
 
 const DCA_PROGRAM_ID = 'DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const MIN_SOL_AMOUNT = 2 * 1e9;
-const MAX_SOL_AMOUNT = 15 * 1e9;
+const MIN_SOL_AMOUNT = 20 * 1e9;
+const MAX_SOL_AMOUNT = 30 * 1e9;
 
 const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
@@ -46,49 +46,38 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   });
 
   async function processTransaction(tx: any) {
-    console.log('Processing transaction data:', JSON.stringify(tx, null, 2));
-
     try {
-      // Check if the transaction has instructions array
-      const instructions = tx.instructions || (tx.transaction && tx.transaction.instructions);
-      
-      if (!instructions || !Array.isArray(instructions)) {
-        console.log('No instructions array found in transaction');
-        return;
-      }
+      // Check if this is a DCA program transaction
+      const dcaInstruction = tx.instructions?.find((ix: any) => 
+        ix.program === 'dca' && 
+        (ix.parsed?.type === 'openDca' || ix.parsed?.type === 'openDcaV2')
+      );
 
-      for (const instruction of instructions) {
-        console.log('Processing instruction:', JSON.stringify(instruction, null, 2));
+      if (dcaInstruction) {
+        console.log('Found DCA instruction:', dcaInstruction.parsed.type);
         
-        if (instruction.program === DCA_PROGRAM_ID || instruction.programId === DCA_PROGRAM_ID) {
-          console.log('Found DCA instruction');
-          
-          // Handle both parsed.info and direct info structures
-          const info = instruction.parsed?.info || instruction.info;
-          if (!info) {
-            console.log('No instruction info found');
-            continue;
-          }
+        const info = dcaInstruction.parsed.info;
+        const dcaEvent: DcaEvent = {
+          signature: tx.transaction.signatures[0],
+          userKey: new PublicKey(info.user),
+          dcaKey: new PublicKey(info.dca),
+          inDeposited: BigInt(info.inAmount),
+          inputMint: new PublicKey(info.inputMint),
+          outputMint: new PublicKey(info.outputMint),
+          cycleFrequency: parseInt(info.cycleFrequency),
+          inAmountPerCycle: BigInt(info.inAmountPerCycle),
+          createdAt: tx.blockTime ? tx.blockTime * 1000 : Date.now()
+        };
 
-          const dcaEvent: DcaEvent = {
-            signature: tx.signature || tx.transaction?.signatures?.[0],
-            userKey: new PublicKey(info.user),
-            dcaKey: new PublicKey(info.dca),
-            inDeposited: BigInt(info.inAmount),
-            inputMint: new PublicKey(info.inputMint),
-            outputMint: new PublicKey(info.outputMint),
-            cycleFrequency: parseInt(info.cycleFrequency),
-            inAmountPerCycle: BigInt(info.inAmountPerCycle),
-            createdAt: tx.blockTime ? tx.blockTime * 1000 : Date.now()
-          };
-
-          console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
-          await sendTelegramNotification(dcaEvent);
-        }
+        console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
+        await sendTelegramNotification(dcaEvent);
       }
     } catch (error) {
       console.error('Error processing transaction:', error);
-      console.error('Transaction data:', JSON.stringify(tx, null, 2));
+      if (error instanceof Error) {
+        console.error('Error message:', error.message);
+        console.error('Error stack:', error.stack);
+      }
     }
   }
 
