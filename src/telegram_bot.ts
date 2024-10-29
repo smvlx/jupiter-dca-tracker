@@ -13,8 +13,11 @@ export class TelegramNotifier {
   async sendNotification(message: string) {
     try {
       console.log('Attempting to send Telegram notification');
-      const result = await this.bot.sendMessage(this.chatId, message);
-      console.log('Telegram notification sent successfully', result);
+      const result = await this.bot.sendMessage(this.chatId, message, {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true
+      });
+      console.log('Telegram notification sent successfully');
     } catch (error) {
       console.error('Failed to send Telegram notification:', error);
       if (error instanceof Error) {

@@ -3,14 +3,15 @@ import { DcaEvent } from './types';
 import { PublicKey } from '@solana/web3.js';
 import { TelegramNotifier } from './telegram_bot';
 import { RedisService } from './redis_service';
+import { BirdeyeService, TokenInfo } from './birdeye_service';
 
 const app = express();
 app.use(express.json());
 
 const DCA_PROGRAM_ID = 'DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const MIN_SOL_AMOUNT = 20 * 1e9;
-const MAX_SOL_AMOUNT = 30 * 1e9;
+const MIN_SOL_AMOUNT = 1 * 1e9;
+const MAX_SOL_AMOUNT = 100 * 1e9;
 
 const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
@@ -21,20 +22,16 @@ const EXCLUDED_OUTPUT_TOKENS = [
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   const redisService = new RedisService();
+  const birdeyeService = new BirdeyeService();
 
-  app.post('/webhook', async (req, reply) => {
-    console.log("Received webhook payload");
-    console.log("Payload structure:", JSON.stringify(req.body, null, 2));
-
+  app.post('/', async (req, reply) => {
     const payload = req.body;
 
     if (Array.isArray(payload)) {
-      console.log(`Processing ${payload.length} transactions`);
       for (const tx of payload) {
         await processTransaction(tx);
       }
     } else {
-      console.log(`Processing single transaction`);
       await processTransaction(payload);
     }
 
@@ -42,21 +39,23 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   });
 
   app.get('/webhook', (req, reply) => {
-    reply.status(200).send({ status: "OK", message: "Webhook server is running" });
+    reply.status(200).send({ status: "OK" });
   });
 
   async function processTransaction(tx: any) {
     try {
-      // Check for DCA events in sfm_meta
       const dcaEvents = tx.sfm_meta?.events?.[DCA_PROGRAM_ID] || [];
       const openEvent = dcaEvents.find((event: any) => event.name === 'Opened');
 
       if (openEvent) {
-        console.log('Found DCA Open event:', openEvent);
-        
         const data = openEvent.data;
+        const signature = tx.signature || tx.transaction?.transaction?.signatures?.[0] || 'unknown';
+
+        const isNew = await redisService.checkAndSetProcessed(signature);
+        if (!isNew) return;
+
         const dcaEvent: DcaEvent = {
-          signature: tx.transaction.signatures[0],
+          signature,
           userKey: new PublicKey(data.userKey),
           dcaKey: new PublicKey(data.dcaKey),
           inDeposited: BigInt(data.inDeposited),
@@ -67,20 +66,14 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
           createdAt: parseInt(data.createdAt) * 1000
         };
 
-        console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
         await sendTelegramNotification(dcaEvent);
       }
     } catch (error) {
       console.error('Error processing transaction:', error);
-      if (error instanceof Error) {
-        console.error('Error message:', error.message);
-        console.error('Error stack:', error.stack);
-      }
     }
   }
 
   async function sendTelegramNotification(event: DcaEvent) {
-    console.log(`Preparing to send notification for event: ${event.signature}`);
     if (event.inputMint.toBase58() === SOL_MINT &&
         event.inDeposited >= MIN_SOL_AMOUNT &&
         event.inDeposited <= MAX_SOL_AMOUNT &&
@@ -88,25 +81,43 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       
       const outputToken = event.outputMint.toBase58();
       const tokenCount = await redisService.incrementTokenCount(outputToken);
-      console.log(`Token count for ${outputToken}: ${tokenCount}`);
+
+      let tokenInfo = await redisService.getTokenInfo(outputToken);
+      let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
+
+      if (!tokenInfo || !tokenFullInfo) {
+        const birdeyeData = await birdeyeService.getTokenInfo(outputToken);
+        if (birdeyeData) {
+          tokenInfo = birdeyeData.basic;
+          tokenFullInfo = birdeyeData.full;
+          await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
+        }
+      }
+
+      const frequencyInHours = event.cycleFrequency / 3600;
+      const frequencyText = frequencyInHours < 1 
+        ? `Every ${Math.round(frequencyInHours * 60)} minutes`
+        : `Every ${frequencyInHours.toFixed(2)} hours`;
 
       const message = `
-New SOL DCA opened:
-Wallet: ${event.userKey.toBase58()}
-Input Token: SOL
-Output Token: ${outputToken}
-Amount In: ${(Number(event.inDeposited) / 1e9).toFixed(2)} SOL
-Duration: ${(event.cycleFrequency / 3600).toFixed(2)} hours
-Transaction: https://solscan.io/tx/${event.signature}
-Times this token was DCA'd into: ${tokenCount}
-`;
-      console.log('Sending Telegram notification');
+━━━━━━━━━━━━━━━━━━━━━━
+🔄 *New SOL DCA Position*
+
+👤 *Wallet:* \`${event.userKey.toBase58()}\`
+
+💰 *Amount:* ${(Number(event.inDeposited) / 1e9).toFixed(2)} SOL ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
+⏱ *Frequency:* ${frequencyText}
+📊 *DCA Count:* #${tokenCount} for this token
+${tokenInfo ? `💎 *Market Cap:* $${(tokenInfo.mc / 1000000).toFixed(2)}M` : ''}
+${tokenFullInfo ? `📈 *24h Change:* ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
+${tokenFullInfo ? `💧 *Liquidity:* $${(tokenFullInfo.liquidity / 1000000).toFixed(2)}M` : ''}
+${tokenFullInfo ? `👥 *Holders:* ${tokenFullInfo.holder.toLocaleString()}` : ''}
+
+🔍 *Links:*
+• [Transaction](https://solscan.io/tx/${event.signature})
+• [Token](https://dexscreener.com/solana/${outputToken})
+━━━━━━━━━━━━━━━━━━━━━━`;
       await telegramNotifier.sendNotification(message);
-    } else {
-      console.log('DCA event not meeting criteria, skipping notification');
-      console.log('Input mint:', event.inputMint.toBase58());
-      console.log('Amount:', event.inDeposited.toString());
-      console.log('Output mint:', event.outputMint.toBase58());
     }
   }
 
