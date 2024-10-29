@@ -2,14 +2,15 @@ import express from 'express';
 import { DcaEvent } from './types';
 import { PublicKey } from '@solana/web3.js';
 import { TelegramNotifier } from './telegram_bot';
+import { RedisService } from './redis_service';
 
 const app = express();
 app.use(express.json());
 
 const DCA_PROGRAM_ID = 'DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const MIN_SOL_AMOUNT = 2 * 1e9; // 2 SOL in lamports
-const MAX_SOL_AMOUNT = 15 * 1e9; // 15 SOL in lamports
+const MIN_SOL_AMOUNT = 2 * 1e9;
+const MAX_SOL_AMOUNT = 15 * 1e9;
 
 const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
@@ -19,32 +20,36 @@ const EXCLUDED_OUTPUT_TOKENS = [
 ];
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
-  app.post('/', (req, reply) => {
+  const redisService = new RedisService();
+
+  app.post('/webhook', async (req, reply) => {
     console.log("Received webhook payload");
 
     const payload = req.body;
 
     if (Array.isArray(payload)) {
       console.log(`Processing ${payload.length} transactions`);
-      payload.forEach(processTransaction);
+      for (const tx of payload) {
+        await processTransaction(tx);
+      }
     } else {
       console.log(`Processing single transaction`);
-      processTransaction(payload);
+      await processTransaction(payload);
     }
 
     reply.status(200).send({ message: "Webhook received successfully" });
   });
 
-  app.get('/', (req, reply) => {
+  app.get('/webhook', (req, reply) => {
     reply.status(200).send({ status: "OK", message: "Webhook server is running" });
   });
 
-  function processTransaction(tx: any) {
-    tx = tx.transaction
+  async function processTransaction(tx: any) {
+    tx = tx.transaction;
     console.log(`Processing transaction: ${tx.transaction.signatures[0]}`);
-    console.log(tx)
+    
     if (tx.instructions && Array.isArray(tx.instructions)) {
-      tx.instructions.forEach((instruction: any) => {
+      for (const instruction of tx.instructions) {
         if (instruction.programId === DCA_PROGRAM_ID) {
           console.log(`Found DCA instruction: ${instruction.parsed.type}`);
           
@@ -62,31 +67,36 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
           };
 
           console.log('Created DCA event:', JSON.stringify(dcaEvent, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2));
-          sendTelegramNotification(dcaEvent);
+          await sendTelegramNotification(dcaEvent);
         }
-      });
+      }
     }
   }
 
-  function sendTelegramNotification(event: DcaEvent) {
+  async function sendTelegramNotification(event: DcaEvent) {
     console.log(`Preparing to send notification for event: ${event.signature}`);
     if (event.inputMint.toBase58() === SOL_MINT &&
         event.inDeposited >= MIN_SOL_AMOUNT &&
         event.inDeposited <= MAX_SOL_AMOUNT &&
         !EXCLUDED_OUTPUT_TOKENS.includes(event.outputMint.toBase58())) {
+      
+      const outputToken = event.outputMint.toBase58();
+      const tokenCount = await redisService.incrementTokenCount(outputToken);
+
       const message = `
 New SOL DCA opened:
 Wallet: ${event.userKey.toBase58()}
 Input Token: SOL
-Output Token: ${event.outputMint.toBase58()}
+Output Token: ${outputToken}
 Amount In: ${(Number(event.inDeposited) / 1e9).toFixed(2)} SOL
 Duration: ${(event.cycleFrequency / 3600).toFixed(2)} hours
 Transaction: https://solscan.io/tx/${event.signature}
+Times this token was DCA'd into: ${tokenCount}
 `;
       console.log('Sending Telegram notification');
-      telegramNotifier.sendNotification(message);
+      await telegramNotifier.sendNotification(message);
     } else {
-      console.log('DCA event not meeting criteria (SOL input, 2-15 SOL amount, non-excluded output token), skipping notification');
+      console.log('DCA event not meeting criteria, skipping notification');
     }
   }
 
