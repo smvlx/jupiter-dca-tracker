@@ -4,9 +4,9 @@
   "description": "Tracks Jupiter DCA transactions and sends notifications via Telegram",
   "main": "dist/index.js",
   "scripts": {
-    "start": "node dist/index.js",
+    "start": "NODE_NO_WARNINGS=1 node dist/index.js",
     "build": "tsc",
-    "dev": "nodemon --watch 'src/**/*.ts' --exec 'ts-node' src/index.ts",
+    "dev": "NODE_NO_WARNINGS=1 nodemon --watch 'src/**/*.ts' --exec ts-node src/index.ts",
     "postinstall": "npm run build"
   },
   "dependencies": {

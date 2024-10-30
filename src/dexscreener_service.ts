@@ -4,6 +4,7 @@ export interface TokenInfo {
   symbol: string;
   name: string;
   mc: number;
+  fdv: number;
   price: number;
 }
 
@@ -11,6 +12,7 @@ export interface TokenFullInfo {
   symbol: string;
   name: string;
   mc: number;
+  fdv: number;
   price: number;
   liquidity: number;
   volume24h: number;
@@ -18,6 +20,9 @@ export interface TokenFullInfo {
   decimals: number;
   holder: number;
   supply: number;
+  twitter?: string;
+  telegram?: string;
+  website?: string;
 }
 
 export class DexscreenerService {
@@ -44,20 +49,25 @@ export class DexscreenerService {
           basic: {
             symbol: pair.baseToken.symbol || 'Unknown',
             name: pair.baseToken.name || 'Unknown Token',
-            mc: parseFloat(pair.fdv || '0'),
+            mc: parseFloat(pair.marketCap || '0'),
+            fdv: parseFloat(pair.fdv || '0'),
             price: parseFloat(pair.priceUsd || '0')
           },
           full: {
             symbol: pair.baseToken.symbol || 'Unknown',
             name: pair.baseToken.name || 'Unknown Token',
-            mc: parseFloat(pair.fdv || '0'),
+            mc: parseFloat(pair.marketCap || '0'),
+            fdv: parseFloat(pair.fdv || '0'),
             price: parseFloat(pair.priceUsd || '0'),
             liquidity: pair.liquidity?.usd || 0,
             volume24h: parseFloat(pair.volume?.h24 || '0'),
             priceChange24h: parseFloat(pair.priceChange?.h24 || '0'),
             decimals: parseInt(pair.baseToken.decimals || '0'),
             holder: 0,
-            supply: parseFloat(pair.baseToken.address || '0')
+            supply: parseFloat(pair.baseToken.address || '0'),
+            twitter: pair.baseToken?.twitter,
+            telegram: pair.baseToken?.telegram,
+            website: pair.baseToken?.website
           }
         };
       }

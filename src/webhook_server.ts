@@ -41,7 +41,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     reply.status(200).send({ message: "Webhook received successfully" });
   });
 
-  app.get('/webhook', (req, reply) => {
+  app.get('/', (req, reply) => {
     reply.status(200).send({ status: "OK" });
   });
 
@@ -73,6 +73,16 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       }
     } catch (error) {
       console.error('Error processing transaction:', error);
+    }
+  }
+
+  function formatMarketValue(value: number): string {
+    if (!value) return '$0';
+    
+    if (value >= 1000000) {
+      return `$${(value / 1000000).toFixed(2)}M`;
+    } else {
+      return `$${(value / 1000).toFixed(0)}K`;
     }
   }
 
@@ -116,10 +126,15 @@ ${headerEmoji} *New SOL DCA Position*
 ⏱ *Frequency:* ${frequencyText}
 🎯 *Total Buys:* ${totalBuys}
 📊 *DCA Count:* #${tokenCount} for this token
-${tokenInfo ? `💎 *Market Cap:* $${(tokenInfo.mc / 1000000).toFixed(2)}M` : ''}
-${tokenFullInfo ? `📈 *24h Change:* ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
-${tokenFullInfo ? `💧 *Liquidity:* $${(tokenFullInfo.liquidity / 1000000).toFixed(2)}M` : ''}
-${tokenFullInfo ? `👥 *Holders:* ${tokenFullInfo.holder.toLocaleString()}` : ''}
+
+💎 *Market Metrics:*
+• MC: ${tokenInfo ? formatMarketValue(tokenInfo.mc) : 'N/A'}
+• FDV: ${tokenInfo ? formatMarketValue(tokenInfo.fdv) : 'N/A'}
+• Price: $${tokenInfo?.price.toFixed(6) || 'N/A'}
+${tokenFullInfo ? `• 24h: ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
+${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
+
+${tokenFullInfo?.website || tokenFullInfo?.twitter || tokenFullInfo?.telegram ? '🔗 *Socials:*' : ''}${tokenFullInfo?.website ? `\n• [Website](${tokenFullInfo.website})` : ''}${tokenFullInfo?.twitter ? `\n• [Twitter](${tokenFullInfo.twitter})` : ''}${tokenFullInfo?.telegram ? `\n• [Telegram](${tokenFullInfo.telegram})` : ''}
 
 🔍 *Links:*
 • [Transaction](https://solscan.io/tx/${event.signature})
