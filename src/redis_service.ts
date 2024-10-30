@@ -1,5 +1,5 @@
 import Redis from 'ioredis';
-import { TokenInfo, TokenFullInfo } from './birdeye_service';
+import { TokenInfo, TokenFullInfo } from './dexscreener_service';
 
 require('dotenv').config();
 export class RedisService {

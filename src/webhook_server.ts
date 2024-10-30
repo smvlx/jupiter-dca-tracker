@@ -3,7 +3,7 @@ import { DcaEvent } from './types';
 import { PublicKey } from '@solana/web3.js';
 import { TelegramNotifier } from './telegram_bot';
 import { RedisService } from './redis_service';
-import { BirdeyeService, TokenInfo } from './birdeye_service';
+import { DexscreenerService, TokenInfo } from './dexscreener_service';
 
 const app = express();
 app.use(express.json());
@@ -19,12 +19,13 @@ const EXCLUDED_OUTPUT_TOKENS = [
   'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
   'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',
   'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v',
-  'HUBsveNpjo5pWqNkH57QzxjQASdTVXcSK7bVKTSZtcSX'
+  'HUBsveNpjo5pWqNkH57QzxjQASdTVXcSK7bVKTSZtcSX',
+  'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So'
 ];
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   const redisService = new RedisService();
-  const birdeyeService = new BirdeyeService();
+  const dexscreenerService = new DexscreenerService();
 
   app.post('/', async (req, reply) => {
     const payload = req.body;
@@ -88,10 +89,10 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
 
       if (!tokenInfo || !tokenFullInfo) {
-        const birdeyeData = await birdeyeService.getTokenInfo(outputToken);
-        if (birdeyeData) {
-          tokenInfo = birdeyeData.basic;
-          tokenFullInfo = birdeyeData.full;
+        const dexscreenerData = await dexscreenerService.getTokenInfo(outputToken);
+        if (dexscreenerData) {
+          tokenInfo = dexscreenerData.basic;
+          tokenFullInfo = dexscreenerData.full;
           await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
         }
       }
