@@ -17,7 +17,8 @@ const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
   'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
-  'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1'
+  'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',
+  'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v'
 ];
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
@@ -104,7 +105,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       const headerEmoji = tokenCount > 5 ? '🔥' : '🔄';
 
       const message = `
-━━━━━━━━━━━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━━
 ${headerEmoji} *New SOL DCA Position*
 
 👤 *Wallet:* \`${event.userKey.toBase58()}\`
@@ -121,7 +122,7 @@ ${tokenFullInfo ? `👥 *Holders:* ${tokenFullInfo.holder.toLocaleString()}` : '
 🔍 *Links:*
 • [Transaction](https://solscan.io/tx/${event.signature})
 • [Token](https://dexscreener.com/solana/${outputToken})
-━━━━━━━━━━━━━━━━━━━━━━`;
+━━━━━━━━━━━━━━━━━`;
       await telegramNotifier.sendNotification(message);
     }
   }
