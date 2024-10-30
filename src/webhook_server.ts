@@ -10,8 +10,8 @@ app.use(express.json());
 
 const DCA_PROGRAM_ID = 'DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const MIN_SOL_AMOUNT = 1 * 1e9;
-const MAX_SOL_AMOUNT = 100 * 1e9;
+const MIN_SOL_AMOUNT = 5 * 1e9;
+const MAX_SOL_AMOUNT = 50 * 1e9;
 
 const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
