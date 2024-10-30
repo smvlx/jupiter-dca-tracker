@@ -18,7 +18,8 @@ const EXCLUDED_OUTPUT_TOKENS = [
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
   'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
   'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',
-  'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v'
+  'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v',
+  'HUBsveNpjo5pWqNkH57QzxjQASdTVXcSK7bVKTSZtcSX'
 ];
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
