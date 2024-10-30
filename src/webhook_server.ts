@@ -24,6 +24,7 @@ const EXCLUDED_OUTPUT_TOKENS = [
 ];
 
 const MIN_MARKET_VALUE = 1000000; // $1M minimum for either FDV or MCAP
+const MAX_MARKET_VALUE = 1000000; // $1M maximum for both FDV and MCAP
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   const redisService = new RedisService();
@@ -114,9 +115,9 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
         }
       }
 
-      // Skip if both FDV and MCAP are below minimum
-      if (tokenInfo && tokenInfo.fdv < MIN_MARKET_VALUE && tokenInfo.mc < MIN_MARKET_VALUE) {
-        console.log(`Skipping low market value token: ${outputToken} (FDV: ${tokenInfo.fdv}, MCAP: ${tokenInfo.mc})`);
+      // Skip if both FDV and MCAP are above maximum
+      if (tokenInfo && tokenInfo.fdv > MAX_MARKET_VALUE && tokenInfo.mc > MAX_MARKET_VALUE) {
+        console.log(`Skipping high market value token: ${outputToken} (FDV: ${tokenInfo.fdv}, MCAP: ${tokenInfo.mc})`);
         return;
       }
 
