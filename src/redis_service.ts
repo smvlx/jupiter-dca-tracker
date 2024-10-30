@@ -12,6 +12,44 @@ export class RedisService {
     
     this.client.on('error', err => console.log('Redis Client Error', err));
     this.client.on('connect', () => console.log('Connected to Redis'));
+
+    // Initialize excluded tokens if not exists
+    this.initializeExcludedTokens();
+  }
+
+  private async initializeExcludedTokens() {
+    const exists = await this.client.exists('excluded_tokens');
+    if (!exists) {
+      const defaultExcluded = [
+        'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+        'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+        'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',
+        'jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v',
+        'HUBsveNpjo5pWqNkH57QzxjQASdTVXcSK7bVKTSZtcSX',
+        'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So'
+      ];
+      await this.client.sadd('excluded_tokens', defaultExcluded);
+    }
+  }
+
+  async addExcludedToken(token: string): Promise<boolean> {
+    const result = await this.client.sadd('excluded_tokens', token);
+    return result === 1;
+  }
+
+  async removeExcludedToken(token: string): Promise<boolean> {
+    const result = await this.client.srem('excluded_tokens', token);
+    return result === 1;
+  }
+
+  async getExcludedTokens(): Promise<string[]> {
+    return await this.client.smembers('excluded_tokens');
+  }
+
+  async isTokenExcluded(token: string): Promise<boolean> {
+    const result = await this.client.sismember('excluded_tokens', token);
+    return result === 1;
   }
 
   async incrementTokenCount(outputToken: string): Promise<number> {

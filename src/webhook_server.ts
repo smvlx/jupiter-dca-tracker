@@ -11,7 +11,7 @@ app.use(express.json());
 const DCA_PROGRAM_ID = 'DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const MIN_SOL_AMOUNT = 5 * 1e9;
-const MAX_SOL_AMOUNT = 50 * 1e9;
+const MAX_SOL_AMOUNT = 400 * 1e9;
 
 const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
@@ -22,6 +22,8 @@ const EXCLUDED_OUTPUT_TOKENS = [
   'HUBsveNpjo5pWqNkH57QzxjQASdTVXcSK7bVKTSZtcSX',
   'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So'
 ];
+
+const MIN_MARKET_VALUE = 1000000; // $1M minimum for either FDV or MCAP
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   const redisService = new RedisService();
@@ -89,11 +91,16 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   async function sendTelegramNotification(event: DcaEvent) {
     if (event.inputMint.toBase58() === SOL_MINT &&
         event.inDeposited >= MIN_SOL_AMOUNT &&
-        event.inDeposited <= MAX_SOL_AMOUNT &&
-        !EXCLUDED_OUTPUT_TOKENS.includes(event.outputMint.toBase58())) {
+        event.inDeposited <= MAX_SOL_AMOUNT) {
       
       const outputToken = event.outputMint.toBase58();
-      const tokenCount = await redisService.incrementTokenCount(outputToken);
+      
+      // Check if token is excluded
+      const isExcluded = await redisService.isTokenExcluded(outputToken);
+      if (isExcluded) {
+        console.log(`Skipping excluded token: ${outputToken}`);
+        return;
+      }
 
       let tokenInfo = await redisService.getTokenInfo(outputToken);
       let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
@@ -106,6 +113,14 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
           await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
         }
       }
+
+      // Skip if both FDV and MCAP are below minimum
+      if (tokenInfo && tokenInfo.fdv < MIN_MARKET_VALUE && tokenInfo.mc < MIN_MARKET_VALUE) {
+        console.log(`Skipping low market value token: ${outputToken} (FDV: ${tokenInfo.fdv}, MCAP: ${tokenInfo.mc})`);
+        return;
+      }
+
+      const tokenCount = await redisService.incrementTokenCount(outputToken);
 
       const frequencyInHours = event.cycleFrequency / 3600;
       const frequencyText = frequencyInHours < 1 
@@ -121,6 +136,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 ${headerEmoji} *New SOL DCA Position*
 
 👤 *Wallet:* \`${event.userKey.toBase58()}\`
+📈 *CA:* \`${event.outputMint.toBase58()}\`
 
 💰 *Amount:* ${(Number(event.inDeposited) / 1e9).toFixed(2)} SOL ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
 ⏱ *Frequency:* ${frequencyText}
@@ -135,7 +151,6 @@ ${tokenFullInfo ? `• 24h: ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
 ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
 
 ${tokenFullInfo?.website || tokenFullInfo?.twitter || tokenFullInfo?.telegram ? '🔗 *Socials:*' : ''}${tokenFullInfo?.website ? `\n• [Website](${tokenFullInfo.website})` : ''}${tokenFullInfo?.twitter ? `\n• [Twitter](${tokenFullInfo.twitter})` : ''}${tokenFullInfo?.telegram ? `\n• [Telegram](${tokenFullInfo.telegram})` : ''}
-
 🔍 *Links:*
 • [Transaction](https://solscan.io/tx/${event.signature})
 • [Token](https://dexscreener.com/solana/${outputToken})
