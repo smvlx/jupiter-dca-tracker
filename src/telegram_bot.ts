@@ -246,4 +246,17 @@ export class TelegramNotifier {
       console.error('Error sending admin notification:', error);
     }
   }
+
+  async isHealthy(): Promise<boolean> {
+    try {
+      if (!this.bot) {
+        return false;
+      }
+      const botInfo = await this.bot.getMe();
+      return !!botInfo.id;
+    } catch (error) {
+      console.error('Error checking bot health:', error);
+      return false;
+    }
+  }
 }

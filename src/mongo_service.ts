@@ -3,7 +3,33 @@ import { DcaEvent } from './types';
 import { TokenInfo, TokenFullInfo } from './dexscreener_service';
 
 require('dotenv').config();
-// MongoDB Schema
+// Token Metrics Schema
+const tokenMetricsSchema = new mongoose.Schema({
+  tokenAddress: String,
+  timestamp: Number,
+  metrics: {
+    price: Number,
+    priceChange24h: Number,
+    marketCap: Number,
+    fdv: Number,
+    liquidity: Number,
+    volume24h: Number,
+    pairAddress: String,
+    dexId: String,
+    priceChange1h: Number,
+    priceChange7d: Number,
+    txns24h: {
+      buys: Number,
+      sells: Number
+    },
+    holders: Number,
+    athMarketCap: Number,
+    athTimestamp: Number,
+    rawData: mongoose.Schema.Types.Mixed
+  }
+}, { timestamps: true });
+
+// DCA Order Schema
 const dcaOrderSchema = new mongoose.Schema({
   signature: String,
   userKey: String,
@@ -41,6 +67,7 @@ const dcaOrderSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 const DcaOrder = mongoose.model('DcaOrder', dcaOrderSchema);
+const TokenMetrics = mongoose.model('TokenMetrics', tokenMetricsSchema);
 
 export class MongoService {
   private retryAttempts = 0;
@@ -104,6 +131,14 @@ export class MongoService {
     usdAmount: number
   ) {
     try {
+      // Save token metrics for both input and output tokens
+      if (inputTokenInfo) {
+        await this.saveTokenMetrics(event.inputMint.toBase58(), inputTokenInfo);
+      }
+      if (outputTokenInfo) {
+        await this.saveTokenMetrics(event.outputMint.toBase58(), outputTokenInfo);
+      }
+
       // Check if order already exists
       const existingOrder = await this.getDcaOrder(event.dcaKey.toBase58());
       if (existingOrder) {
@@ -184,6 +219,90 @@ export class MongoService {
     } catch (error) {
       console.error('Error getting DCA order stats:', error);
       return [];
+    }
+  }
+
+  async saveTokenMetrics(tokenAddress: string, dexscreenerData: any) {
+    try {
+      if (!dexscreenerData?.pairs || dexscreenerData.pairs.length === 0) {
+        console.log(`No pairs found for token ${tokenAddress}`);
+        return;
+      }
+
+      // Get the pair with highest liquidity
+      const mainPair = dexscreenerData.pairs.reduce((prev: any, current: any) => {
+        return (prev.liquidity?.usd || 0) > (current.liquidity?.usd || 0) ? prev : current;
+      });
+
+      // Get current market cap
+      const currentMarketCap = mainPair.marketCap || 0;
+
+      // Get previous ATH market cap
+      const previousMetrics = await TokenMetrics.findOne(
+        { tokenAddress },
+        { 'metrics.athMarketCap': 1 },
+        { sort: { timestamp: -1 } }
+      );
+
+      const previousAth = previousMetrics?.metrics?.athMarketCap || 0;
+      const isNewAth = currentMarketCap > previousAth;
+
+      const metrics = {
+        tokenAddress,
+        timestamp: Date.now(),
+        metrics: {
+          price: parseFloat(mainPair.priceUsd || '0'),
+          priceChange24h: mainPair.priceChange?.h24 || 0,
+          marketCap: currentMarketCap,
+          fdv: mainPair.fdv || 0,
+          liquidity: mainPair.liquidity?.usd || 0,
+          volume24h: mainPair.volume?.h24 || 0,
+          pairAddress: mainPair.pairAddress,
+          dexId: mainPair.dexId,
+          priceChange1h: mainPair.priceChange?.h1 || 0,
+          priceChange7d: mainPair.priceChange?.d7 || 0,
+          txns24h: {
+            buys: mainPair.txns?.h24?.buys || 0,
+            sells: mainPair.txns?.h24?.sells || 0
+          },
+          holders: mainPair.holders || 0,
+          athMarketCap: isNewAth ? currentMarketCap : previousAth,
+          athTimestamp: isNewAth ? Date.now() : previousMetrics?.metrics?.athTimestamp,
+          rawData: mainPair
+        }
+      };
+
+      const tokenMetrics = new TokenMetrics(metrics);
+      await tokenMetrics.save();
+      console.log(`Token metrics saved for ${tokenAddress}${isNewAth ? ' (New ATH!)' : ''}`);
+    } catch (error) {
+      console.error('Error saving token metrics:', error);
+    }
+  }
+
+  async getTokenMetricsHistory(tokenAddress: string, timeframe: number = 24 * 60 * 60 * 1000) {
+    try {
+      return await TokenMetrics.find({
+        tokenAddress,
+        timestamp: { $gte: Date.now() - timeframe }
+      }).sort({ timestamp: 1 });
+    } catch (error) {
+      console.error('Error getting token metrics history:', error);
+      return [];
+    }
+  }
+
+  async getTokenAthMetrics(tokenAddress: string) {
+    try {
+      const athMetrics = await TokenMetrics.findOne(
+        { tokenAddress },
+        { 'metrics.athMarketCap': 1, 'metrics.athTimestamp': 1 },
+        { sort: { 'metrics.athMarketCap': -1 } }
+      );
+      return athMetrics?.metrics || null;
+    } catch (error) {
+      console.error('Error getting token ATH metrics:', error);
+      return null;
     }
   }
 } 

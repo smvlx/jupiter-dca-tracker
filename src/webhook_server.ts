@@ -191,6 +191,8 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
         tokenInfo = dexscreenerData.basic;
         tokenFullInfo = dexscreenerData.full;
         await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
+        // Save metrics to MongoDB
+        await mongoService.saveTokenMetrics(outputToken, dexscreenerData);
       }
     }
 

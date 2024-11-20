@@ -1,6 +1,12 @@
 import axios from 'axios';
 import { RedisService } from './redis_service';
 
+interface TokenData {
+  token_name: string;
+  total_price: number;
+  token_address: string;
+}
+
 export class HeliusService {
   private heliusUrl: string;
   private redisService: RedisService;
@@ -31,11 +37,7 @@ export class HeliusService {
 
   async getWhaleInfo(walletAddress: string, outputToken: string): Promise<{
     isWhale: boolean;
-    tokens: Array<{
-      token_name: string;
-      total_price: number;
-      token_address: string;
-    }>;
+    tokens: TokenData[];
   }> {
     // Check cache first
     const cachedData = await this.redisService.get(`whale:${walletAddress}`);
@@ -74,14 +76,14 @@ export class HeliusService {
           token_symbol: token.content.metadata.symbol || "Unknown",
           token_address: token.id,
           total_price: totalPrice,
-        };
+        } as TokenData;
       })
-      .filter((token: any) => token.total_price >= 1000) // Only include tokens worth $1000+
-      .sort((a: any, b: any) => b.total_price - a.total_price)
-      .slice(0, 3); // Keep top 3 tokens
+      .filter((token: TokenData) => token.total_price >= 1000)
+      .sort((a: TokenData, b: TokenData) => b.total_price - a.total_price)
+      .slice(0, 3);
 
     const result = {
-      isWhale: tokens.some((token: any) => token.total_price > 50000), // Consider whale if holding >$50k in any token
+      isWhale: tokens.some((token: TokenData) => token.total_price > 50000),
       tokens
     };
 
