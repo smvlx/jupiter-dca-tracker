@@ -105,10 +105,26 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
         userClosed: data.userClosed
       });
 
+      // Get stored info from Redis
       const storedInfo = await redisService.getDcaInfo(dcaKey);
       
       if (!storedInfo) {
-        console.log(`No stored info found for closed DCA: ${dcaKey}`);
+        console.log(`No stored info found for closed DCA: ${dcaKey}. Sending notification to admin.`);
+        // Send notification to admin about missing stored info
+        const adminMessage = `
+━━━━━━━━━━━━━━━━━
+⚠️ *DCA Close Without Original Message*
+
+🔑 DCA Key: \`${dcaKey}\`
+💰 Total In Withdrawn: ${(Number(data.totalInWithdrawn) / 1e6).toFixed(2)}
+💰 Total Out Withdrawn: ${(Number(data.totalOutWithdrawn) / 1e6).toFixed(2)}
+💰 Unfilled Amount: ${(Number(data.unfilledAmount) / 1e6).toFixed(2)}
+👤 User Closed: ${data.userClosed ? 'Yes' : 'No'}
+
+🔍 [Close Transaction](https://solscan.io/tx/${signature})
+━━━━━━━━━━━━━━━━━`;
+        
+        await telegramNotifier.sendAdminNotification(adminMessage);
         return;
       }
 
@@ -122,12 +138,26 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 ⏱ *Duration:* ${durationText}
 🎯 *Total Buys:* ${storedInfo.totalBuys}
 ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
-💰 *Unfilled Amount:* ${(Number(data.unfilledAmount) / 1e6).toFixed(2)}
+💰 *Total In:* ${(Number(data.totalInWithdrawn) / 1e6).toFixed(2)}
+💰 *Total Out:* ${(Number(data.totalOutWithdrawn) / 1e6).toFixed(2)}
+💰 *Unfilled:* ${(Number(data.unfilledAmount) / 1e6).toFixed(2)}
 
 🔍 [Close Transaction](https://solscan.io/tx/${signature})
 ━━━━━━━━━━━━━━━━━`;
 
-      await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
+      try {
+        await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
+      } catch (error) {
+        console.error('Error sending close notification:', error);
+        // Try sending as a new message if reply fails
+        await telegramNotifier.sendNotification({
+          text: closeMessage,
+          buttons: [[
+            { text: 'Transaction', url: `https://solscan.io/tx/${signature}` }
+          ]]
+        });
+      }
+
       await redisService.removeDcaInfo(dcaKey);
 
     } catch (error) {

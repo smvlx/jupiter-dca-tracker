@@ -229,4 +229,21 @@ export class TelegramNotifier {
       console.error('Error sending close notification:', error);
     }
   }
+
+  async sendAdminNotification(message: string): Promise<void> {
+    const adminId = process.env.ADMIN_USER_ID;
+    if (!adminId) {
+      console.error('ADMIN_USER_ID not set in environment variables');
+      return;
+    }
+
+    try {
+      await this.bot.sendMessage(parseInt(adminId), message, {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true
+      });
+    } catch (error) {
+      console.error('Error sending admin notification:', error);
+    }
+  }
 }
