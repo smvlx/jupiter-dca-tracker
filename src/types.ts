@@ -11,3 +11,10 @@ export interface DcaEvent {
   inAmountPerCycle: bigint;
   createdAt: number;
 }
+
+export interface StoredDcaInfo {
+  messageId: number;
+  chatId: number;
+  startTime: number;
+  totalBuys: number;
+}

@@ -9,6 +9,11 @@ export interface MessageWithButtons {
   }[][];
 }
 
+export interface MessageResult {
+  messageId: number;
+  chatId: number;
+}
+
 export class TelegramNotifier {
   private bot: TelegramBot;
   private redisService: RedisService;
@@ -167,10 +172,11 @@ export class TelegramNotifier {
     });
   }
 
-  async sendNotification(messageData: MessageWithButtons): Promise<void> {
+  async sendNotification(messageData: MessageWithButtons): Promise<MessageResult | null> {
     try {
       const subscribers = await this.redisService.getAllTelegramUsers();
-      
+      let result: MessageResult | null = null;
+
       const inlineKeyboard = messageData.buttons.map(row => 
         row.map(button => ({
           text: button.text,
@@ -180,13 +186,21 @@ export class TelegramNotifier {
 
       for (const chatId of subscribers) {
         try {
-          await this.bot.sendMessage(chatId, messageData.text, {
+          const sent = await this.bot.sendMessage(chatId, messageData.text, {
             parse_mode: 'Markdown',
             disable_web_page_preview: true,
             reply_markup: {
               inline_keyboard: inlineKeyboard
             }
           });
+          
+          // Store the first successful message info
+          if (!result) {
+            result = {
+              messageId: sent.message_id,
+              chatId: sent.chat.id
+            };
+          }
         } catch (error: any) {
           if (error.response?.statusCode === 403) {
             console.log(`Removing blocked user ${chatId}`);
@@ -196,8 +210,23 @@ export class TelegramNotifier {
           }
         }
       }
+
+      return result;
     } catch (error) {
       console.error('Error sending notifications:', error);
+      return null;
+    }
+  }
+
+  async sendCloseNotification(message: string, chatId: number, replyToMessageId: number): Promise<void> {
+    try {
+      await this.bot.sendMessage(chatId, message, {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true,
+        reply_to_message_id: replyToMessageId
+      });
+    } catch (error) {
+      console.error('Error sending close notification:', error);
     }
   }
 }

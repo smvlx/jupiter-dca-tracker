@@ -1,5 +1,5 @@
 import express from 'express';
-import { DcaEvent } from './types';
+import { DcaEvent, StoredDcaInfo } from './types';
 import { PublicKey } from '@solana/web3.js';
 import { TelegramNotifier } from './telegram_bot';
 import { RedisService } from './redis_service';
@@ -60,6 +60,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     try {
       const dcaEvents = tx.sfm_meta?.events?.[DCA_PROGRAM_ID] || [];
       const openEvent = dcaEvents.find((event: any) => event.name === 'Opened');
+      const closeEvent = dcaEvents.find((event: any) => event.name === 'Closed');
 
       if (openEvent) {
         const data = openEvent.data;
@@ -81,10 +82,56 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
         };
 
         await sendTelegramNotification(dcaEvent);
+      } else if (closeEvent) {
+        await handleCloseEvent(closeEvent.data, tx.signature);
       }
     } catch (error) {
       console.error('Error processing transaction:', error);
     }
+  }
+
+  async function handleCloseEvent(data: any, signature: string) {
+    try {
+      const dcaKey = new PublicKey(data.dcaKey).toBase58();
+      const storedInfo = await redisService.getDcaInfo(dcaKey);
+      
+      if (!storedInfo) {
+        console.log(`No stored info found for closed DCA: ${dcaKey}`);
+        return;
+      }
+
+      const duration = Math.floor((Date.now() - storedInfo.startTime) / 1000);
+      const durationText = formatDuration(duration);
+
+      const closeMessage = `
+━━━━━━━━━━━━━━━━━
+🔚 *DCA Position Closed*
+
+⏱ *Duration:* ${durationText}
+🎯 *Total Buys:* ${storedInfo.totalBuys}
+
+🔍 [Close Transaction](https://solscan.io/tx/${signature})
+━━━━━━━━━━━━━━━━━`;
+
+      await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
+      await redisService.removeDcaInfo(dcaKey);
+
+    } catch (error) {
+      console.error('Error handling close event:', error);
+    }
+  }
+
+  function formatDuration(seconds: number): string {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+
+    const parts = [];
+    if (days > 0) parts.push(`${days}d`);
+    if (hours > 0) parts.push(`${hours}h`);
+    if (minutes > 0) parts.push(`${minutes}m`);
+
+    return parts.join(' ') || '< 1m';
   }
 
   function formatMarketValue(value: number): string {
@@ -230,10 +277,20 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
       ]
     ];
 
-    await telegramNotifier.sendNotification({
+    const result = await telegramNotifier.sendNotification({
       text: messageText,
       buttons: buttons
     });
+
+    // Store DCA info for later reference
+    if (result) {
+      await redisService.storeDcaInfo(event.dcaKey.toBase58(), {
+        messageId: result.messageId,
+        chatId: result.chatId,
+        startTime: Date.now(),
+        totalBuys: totalBuys
+      });
+    }
   }
 
   app.listen(port, () => {

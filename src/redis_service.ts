@@ -1,5 +1,6 @@
 import Redis from 'ioredis';
 import { TokenInfo, TokenFullInfo } from './dexscreener_service';
+import { StoredDcaInfo } from './types';
 
 require('dotenv').config();
 export class RedisService {
@@ -134,5 +135,18 @@ export class RedisService {
 
   async isTelegramUserSubscribed(chatId: number): Promise<number> {
     return await this.client.sismember('telegram:subscribers', chatId.toString());
+  }
+
+  async storeDcaInfo(dcaKey: string, info: StoredDcaInfo): Promise<void> {
+    await this.client.set(`dca:${dcaKey}`, JSON.stringify(info), 'EX', 30 * 24 * 60 * 60); // 30 days expiry
+  }
+
+  async getDcaInfo(dcaKey: string): Promise<StoredDcaInfo | null> {
+    const data = await this.client.get(`dca:${dcaKey}`);
+    return data ? JSON.parse(data) : null;
+  }
+
+  async removeDcaInfo(dcaKey: string): Promise<void> {
+    await this.client.del(`dca:${dcaKey}`);
   }
 }
