@@ -107,7 +107,6 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
     let tokenInfo = await redisService.getTokenInfo(outputToken);
     let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
-    let inputTokenInfo = null;
 
     // Fetch token info if not in cache
     if (!tokenInfo || !tokenFullInfo) {
@@ -119,9 +118,26 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       }
     }
 
+    // Check market cap and FDV thresholds
+    if (tokenInfo) {
+      const mcapTooLow = tokenInfo.mc < MIN_MARKET_VALUE;
+      const mcapTooHigh = tokenInfo.mc > MAX_MARKET_VALUE;
+      const fdvTooLow = tokenInfo.fdv < MIN_MARKET_VALUE;
+      const fdvTooHigh = tokenInfo.fdv > MAX_MARKET_VALUE;
+
+      if (mcapTooLow || mcapTooHigh || fdvTooLow || fdvTooHigh) {
+        console.log(`Skipping token ${outputToken} due to market metrics:
+          MCAP: ${tokenInfo.mc} (min: ${MIN_MARKET_VALUE}, max: ${MAX_MARKET_VALUE})
+          FDV: ${tokenInfo.fdv} (min: ${MIN_MARKET_VALUE}, max: ${MAX_MARKET_VALUE})`);
+        return;
+      }
+    }
+
+    let inputTokenInfo = null;
+
     // Get input token info for USD conversion
     if (inputToken === SOL_MINT) {
-      const solData = await dexscreenerService.getTokenInfo('8HoQnePLqPj4M7PUDzfw8e3Ymdwgc7NLGnaTUapubyvu'); // SOL/USDC pair
+      const solData = await dexscreenerService.getTokenInfo('8HoQnePLqPj4M7PUDzfw8e3Ymdwgc7NLGnaTUapubyvu');
       if (solData) {
         inputTokenInfo = solData.basic;
       }
@@ -168,7 +184,7 @@ ${whaleInfo.tokens.map(token =>
 ).join('\n')}
 ` : '';
 
-    const message = `
+    const messageText = `
 ━━━━━━━━━━━━━━━━━
 ${headerEmoji} *New DCA Position*${whaleInfo.isWhale ? ' 🐋' : ''}
 
@@ -186,14 +202,24 @@ ${whaleSection}
 • Price: $${tokenInfo?.price.toFixed(6) || 'N/A'}
 ${tokenFullInfo ? `• 24h: ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
 ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
-
-${tokenFullInfo?.website || tokenFullInfo?.twitter || tokenFullInfo?.telegram ? '🔗 *Socials:*' : ''}${tokenFullInfo?.website ? `\n• [Website](${tokenFullInfo.website})` : ''}${tokenFullInfo?.twitter ? `\n• [Twitter](${tokenFullInfo.twitter})` : ''}${tokenFullInfo?.telegram ? `\n• [Telegram](${tokenFullInfo.telegram})` : ''}
-🔍 *Links:*
-• [Transaction](https://solscan.io/tx/${event.signature})
-• [Token](https://dexscreener.com/solana/${outputToken})
 ━━━━━━━━━━━━━━━━━`;
 
-    await telegramNotifier.sendNotification(message);
+    // Create buttons array - simplified version
+    const buttons = [
+      [
+        { text: 'Transaction', url: `https://solscan.io/tx/${event.signature}` },
+        { text: 'User', url: `https://solscan.io/account/${event.userKey.toBase58()}` }
+      ],
+      [
+        { text: 'Birdeye', url: `https://birdeye.so/token/${outputToken}?chain=solana` },
+        { text: 'DexScreener', url: `https://dexscreener.com/solana/${outputToken}` }
+      ]
+    ];
+
+    await telegramNotifier.sendNotification({
+      text: messageText,
+      buttons: buttons
+    });
   }
 
   app.listen(port, () => {

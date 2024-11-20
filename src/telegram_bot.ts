@@ -1,6 +1,14 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { RedisService } from './redis_service';
 
+export interface MessageWithButtons {
+  text: string;
+  buttons: {
+    text: string;
+    url: string;
+  }[][];
+}
+
 export class TelegramNotifier {
   private bot: TelegramBot;
   private redisService: RedisService;
@@ -159,19 +167,28 @@ export class TelegramNotifier {
     });
   }
 
-  async sendNotification(message: string): Promise<void> {
+  async sendNotification(messageData: MessageWithButtons): Promise<void> {
     try {
       const subscribers = await this.redisService.getAllTelegramUsers();
       
+      const inlineKeyboard = messageData.buttons.map(row => 
+        row.map(button => ({
+          text: button.text,
+          url: button.url
+        }))
+      );
+
       for (const chatId of subscribers) {
         try {
-          await this.bot.sendMessage(chatId, message, {
+          await this.bot.sendMessage(chatId, messageData.text, {
             parse_mode: 'Markdown',
-            disable_web_page_preview: true
+            disable_web_page_preview: true,
+            reply_markup: {
+              inline_keyboard: inlineKeyboard
+            }
           });
         } catch (error: any) {
           if (error.response?.statusCode === 403) {
-            // User has blocked the bot or deleted the chat
             console.log(`Removing blocked user ${chatId}`);
             await this.redisService.removeTelegramUser(chatId);
           } else {
