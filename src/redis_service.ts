@@ -118,4 +118,21 @@ export class RedisService {
     }
     return await this.client.set(key, value);
   }
+
+  async addTelegramUser(chatId: number): Promise<void> {
+    await this.client.sadd('telegram:subscribers', chatId.toString());
+  }
+
+  async removeTelegramUser(chatId: number): Promise<void> {
+    await this.client.srem('telegram:subscribers', chatId.toString());
+  }
+
+  async getAllTelegramUsers(): Promise<number[]> {
+    const users = await this.client.smembers('telegram:subscribers');
+    return users.map(id => parseInt(id));
+  }
+
+  async isTelegramUserSubscribed(chatId: number): Promise<number> {
+    return await this.client.sismember('telegram:subscribers', chatId.toString());
+  }
 }

@@ -3,79 +3,184 @@ import { RedisService } from './redis_service';
 
 export class TelegramNotifier {
   private bot: TelegramBot;
-  private chatId: string;
   private redisService: RedisService;
+  private adminId: string;
 
-  constructor(token: string, chatId: string) {
+  constructor(token: string, redisService: RedisService) {
     this.bot = new TelegramBot(token, { polling: true });
-    this.chatId = chatId;
-    this.redisService = new RedisService();
-    console.log('TelegramNotifier initialized with chat ID:', chatId);
-
+    this.redisService = redisService;
+    this.adminId = process.env.ADMIN_USER_ID || '';
     this.setupCommands();
   }
 
+  private isAdmin(userId: number): boolean {
+    return userId.toString() === this.adminId;
+  }
+
   private setupCommands() {
-    this.bot.onText(/\/exclude (.+)/, async (msg, match) => {
-      if (msg.chat.id.toString() !== this.chatId) return;
+    // Regular user commands
+    const userCommands = [
+      { command: '/start', description: 'Start receiving DCA notifications' },
+      { command: '/stop', description: 'Stop receiving DCA notifications' },
+      { command: '/status', description: 'Check your subscription status' }
+    ];
+
+    // Admin-only commands
+    const adminCommands = [
+      { command: '/exclude', description: 'Exclude a token from notifications' },
+      { command: '/include', description: 'Include a previously excluded token' },
+      { command: '/listexcluded', description: 'List all excluded tokens' }
+    ];
+
+    // Set commands based on user type
+    this.bot.on('message', async (msg) => {
+      if (this.isAdmin(msg.from?.id || 0)) {
+        await this.bot.setMyCommands([...userCommands, ...adminCommands]);
+      } else {
+        await this.bot.setMyCommands(userCommands);
+      }
+    });
+
+    // Regular user command handlers
+    this.setupUserCommands();
+    
+    // Admin command handlers
+    this.setupAdminCommands();
+  }
+
+  private setupUserCommands() {
+    this.bot.onText(/\/start/, async (msg) => {
+      const chatId = msg.chat.id;
+      const isSubscribed = await this.redisService.isTelegramUserSubscribed(chatId);
       
-      const token = match?.[1];
-      if (!token) {
-        await this.bot.sendMessage(this.chatId, 'Please provide a token address');
+      if (isSubscribed) {
+        await this.bot.sendMessage(chatId, 'You are already subscribed to DCA notifications! 📈');
         return;
       }
 
-      const added = await this.redisService.addExcludedToken(token);
-      const message = added 
-        ? `✅ Token ${token} added to exclusion list`
-        : `⚠️ Token ${token} is already in exclusion list`;
-      
-      await this.bot.sendMessage(this.chatId, message);
+      await this.redisService.addTelegramUser(chatId);
+      await this.bot.sendMessage(
+        chatId,
+        '🎉 Welcome to the DCA Notification Bot!\n\n' +
+        'You will now receive notifications about new DCA positions.\n\n' +
+        'Commands:\n' +
+        '/stop - Unsubscribe from notifications\n' +
+        '/status - Check your subscription status'
+      );
     });
 
-    this.bot.onText(/\/include (.+)/, async (msg, match) => {
-      if (msg.chat.id.toString() !== this.chatId) return;
-      
-      const token = match?.[1];
-      if (!token) {
-        await this.bot.sendMessage(this.chatId, 'Please provide a token address');
-        return;
-      }
-
-      const removed = await this.redisService.removeExcludedToken(token);
-      const message = removed 
-        ? `✅ Token ${token} removed from exclusion list`
-        : `⚠️ Token ${token} is not in exclusion list`;
-      
-      await this.bot.sendMessage(this.chatId, message);
+    this.bot.onText(/\/stop/, async (msg) => {
+      const chatId = msg.chat.id;
+      await this.redisService.removeTelegramUser(chatId);
+      await this.bot.sendMessage(
+        chatId,
+        '👋 You have been unsubscribed from DCA notifications.\n' +
+        'Use /start to subscribe again!'
+      );
     });
 
-    this.bot.onText(/\/excluded/, async (msg) => {
-      if (msg.chat.id.toString() !== this.chatId) return;
-      
-      const tokens = await this.redisService.getExcludedTokens();
-      const message = tokens.length > 0
-        ? `*Excluded Tokens:*\n${tokens.map(t => `\`${t}\``).join('\n')}`
-        : 'No tokens in exclusion list';
-      
-      await this.bot.sendMessage(this.chatId, message, { parse_mode: 'Markdown' });
+    this.bot.onText(/\/status/, async (msg) => {
+      const chatId = msg.chat.id;
+      const isSubscribed = await this.redisService.isTelegramUserSubscribed(chatId);
+      await this.bot.sendMessage(
+        chatId,
+        isSubscribed 
+          ? '✅ You are currently subscribed to DCA notifications!'
+          : '❌ You are not subscribed to DCA notifications.\nUse /start to subscribe!'
+      );
     });
   }
 
-  async sendNotification(message: string) {
-    try {
-      console.log('Attempting to send Telegram notification');
-      const result = await this.bot.sendMessage(this.chatId, message, {
-        parse_mode: 'Markdown',
-        disable_web_page_preview: true
-      });
-      console.log('Telegram notification sent successfully');
-    } catch (error) {
-      console.error('Failed to send Telegram notification:', error);
-      if (error instanceof Error) {
-        console.error('Error message:', error.message);
-        console.error('Error stack:', error.stack);
+  private setupAdminCommands() {
+    // Exclude token command
+    this.bot.onText(/\/exclude (.+)/, async (msg, match) => {
+      if (!this.isAdmin(msg.from?.id || 0)) {
+        await this.bot.sendMessage(msg.chat.id, '⛔️ This command is only available to admins.');
+        return;
       }
+
+      const token = match?.[1]?.trim();
+      if (!token) {
+        await this.bot.sendMessage(msg.chat.id, '❌ Please provide a token address.');
+        return;
+      }
+
+      const success = await this.redisService.addExcludedToken(token);
+      await this.bot.sendMessage(
+        msg.chat.id,
+        success 
+          ? `✅ Token \`${token}\` has been excluded from notifications.`
+          : `ℹ️ Token \`${token}\` was already excluded.`,
+        { parse_mode: 'Markdown' }
+      );
+    });
+
+    // Include token command
+    this.bot.onText(/\/include (.+)/, async (msg, match) => {
+      if (!this.isAdmin(msg.from?.id || 0)) {
+        await this.bot.sendMessage(msg.chat.id, '⛔️ This command is only available to admins.');
+        return;
+      }
+
+      const token = match?.[1]?.trim();
+      if (!token) {
+        await this.bot.sendMessage(msg.chat.id, '❌ Please provide a token address.');
+        return;
+      }
+
+      const success = await this.redisService.removeExcludedToken(token);
+      await this.bot.sendMessage(
+        msg.chat.id,
+        success 
+          ? `✅ Token \`${token}\` has been included in notifications.`
+          : `ℹ️ Token \`${token}\` was not excluded.`,
+        { parse_mode: 'Markdown' }
+      );
+    });
+
+    // List excluded tokens command
+    this.bot.onText(/\/listexcluded/, async (msg) => {
+      if (!this.isAdmin(msg.from?.id || 0)) {
+        await this.bot.sendMessage(msg.chat.id, '⛔️ This command is only available to admins.');
+        return;
+      }
+
+      const excludedTokens = await this.redisService.getExcludedTokens();
+      if (excludedTokens.length === 0) {
+        await this.bot.sendMessage(msg.chat.id, 'No tokens are currently excluded.');
+        return;
+      }
+
+      const message = `*Excluded Tokens:*\n\n${excludedTokens.map(token => 
+        `• \`${token}\``
+      ).join('\n')}`;
+
+      await this.bot.sendMessage(msg.chat.id, message, { parse_mode: 'Markdown' });
+    });
+  }
+
+  async sendNotification(message: string): Promise<void> {
+    try {
+      const subscribers = await this.redisService.getAllTelegramUsers();
+      
+      for (const chatId of subscribers) {
+        try {
+          await this.bot.sendMessage(chatId, message, {
+            parse_mode: 'Markdown',
+            disable_web_page_preview: true
+          });
+        } catch (error: any) {
+          if (error.response?.statusCode === 403) {
+            // User has blocked the bot or deleted the chat
+            console.log(`Removing blocked user ${chatId}`);
+            await this.redisService.removeTelegramUser(chatId);
+          } else {
+            console.error(`Error sending message to ${chatId}:`, error);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error sending notifications:', error);
     }
   }
 }
