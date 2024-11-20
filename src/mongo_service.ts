@@ -80,6 +80,10 @@ const dcaOrderSchema = new mongoose.Schema({
       mcapAtEntry: Number,     // Market cap at entry
       liquidityAtEntry: Number // Liquidity at entry
     }
+  },
+  messageInfo: {
+    messageId: Number,
+    chatId: Number
   }
 }, { timestamps: true });
 
@@ -145,7 +149,8 @@ export class MongoService {
     event: DcaEvent, 
     inputTokenInfo: TokenInfo | null, 
     outputTokenInfo: TokenFullInfo | null,
-    usdAmount: number
+    usdAmount: number,
+    messageInfo?: { messageId: number; chatId: number }
   ) {
     try {
       // Save token metrics for both input and output tokens
@@ -186,14 +191,15 @@ export class MongoService {
           fdv: outputTokenInfo.fdv,
           liquidity: outputTokenInfo.liquidity,
           priceChange24h: outputTokenInfo.priceChange24h
-        } : null
+        } : null,
+        messageInfo: messageInfo
       });
 
       await order.save();
       console.log(`DCA order saved to MongoDB: ${event.dcaKey.toBase58()}`);
     } catch (error) {
-      console.error('Error saving DCA order to MongoDB:', error);
-      throw error; // Propagate error for handling in webhook server
+      console.error('Error saving DCA order:', error);
+      throw error;
     }
   }
 

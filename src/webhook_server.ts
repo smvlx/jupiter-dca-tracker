@@ -131,7 +131,6 @@ ${strategies.optimalConditions.map(c =>
 
         await sendTelegramNotification(dcaEvent);
       } else if (closeEvent) {
-        console.log("DCA CLOSE:  ", closeEvent.data, tx.signature)
         await handleCloseEvent(closeEvent.data, tx.signature);
       }
     } catch (error) {
@@ -143,7 +142,7 @@ ${strategies.optimalConditions.map(c =>
     try {
       const dcaKey = new PublicKey(data.dcaKey).toBase58();
       
-      // Get DCA order from MongoDB first
+      // Get DCA order from MongoDB
       const dcaOrder = await mongoService.getDcaOrder(dcaKey);
       if (!dcaOrder) {
         console.log(`DCA order not found in MongoDB: ${dcaKey}`);
@@ -158,20 +157,8 @@ ${strategies.optimalConditions.map(c =>
         userClosed: data.userClosed
       });
 
-      // Get stored info from Redis as fallback
-      const storedInfo = await redisService.getDcaInfo(dcaKey);
-      let chatId = storedInfo?.chatId;
-      let messageId = storedInfo?.messageId;
-
-      // If Redis info is missing, get subscribers from Redis and send as new message
-      if (!chatId || !messageId) {
-        const subscribers = await redisService.getAllTelegramUsers();
-        if (subscribers.length === 0) {
-          console.log('No subscribers found for notifications');
-          return;
-        }
-        chatId = subscribers[0]; // Send to first subscriber (usually admin)
-      }
+      // Calculate performance metrics
+      await analysisService.analyzeDcaPerformance(dcaKey);
 
       const duration = Math.floor((Date.now() - dcaOrder.createdAt) / 1000);
       const durationText = formatDuration(duration);
@@ -192,12 +179,17 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
 🔍 [Close Transaction](https://solscan.io/tx/${signature})
 ━━━━━━━━━━━━━━━━━`;
 
-      try {
-        if (messageId) {
-          // Try to send as reply if we have the original message ID
-          await telegramNotifier.sendCloseNotification(closeMessage, chatId, messageId);
-        } else {
-          // Send as new message if we don't have the original message ID
+      // Try to send as reply if we have message info
+      if (dcaOrder.messageInfo?.chatId && dcaOrder.messageInfo?.messageId) {
+        try {
+          await telegramNotifier.sendCloseNotification(
+            closeMessage, 
+            dcaOrder.messageInfo.chatId, 
+            dcaOrder.messageInfo.messageId
+          );
+        } catch (error) {
+          console.error('Error sending close notification as reply:', error);
+          // Fallback to sending as new message
           await telegramNotifier.sendNotification({
             text: closeMessage,
             buttons: [[
@@ -205,15 +197,14 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
             ]]
           });
         }
-      } catch (error: any) {
-        console.error('Error sending close notification:', error);
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        console.error(`Failed to send close notification: ${errorMessage}`);
-      }
-
-      // Clean up Redis data if it exists
-      if (storedInfo) {
-        await redisService.removeDcaInfo(dcaKey);
+      } else {
+        // Send as new message if no message info
+        await telegramNotifier.sendNotification({
+          text: closeMessage,
+          buttons: [[
+            { text: 'Transaction', url: `https://solscan.io/tx/${signature}` }
+          ]]
+        });
       }
 
     } catch (error: any) {
@@ -369,7 +360,6 @@ ${tokenFullInfo ? `• 24h: ${tokenFullInfo.priceChange24h.toFixed(2)}%` : ''}
 ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
 ━━━━━━━━━━━━━━━━━`;
 
-    // Create buttons array - simplified version
     const buttons = [
       [
         { text: 'Transaction', url: `https://solscan.io/tx/${event.signature}` },
@@ -381,51 +371,28 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
       ]
     ];
 
-    // Store DCA info with verification
+    // Send notification and get message info
     const result = await telegramNotifier.sendNotification({
       text: messageText,
       buttons: buttons
     });
 
-    if (result) {
-      const dcaKey = event.dcaKey.toBase58();
-      
-      // Store in Redis
-      const dcaInfo = {
-        messageId: result.messageId,
-        chatId: result.chatId,
-        startTime: Date.now(),
-        totalBuys: totalBuys
-      };
-      
-      try {
-        await redisService.storeDcaInfo(dcaKey, dcaInfo);
-        // Verify storage
-        const storedInfo = await redisService.getDcaInfo(dcaKey);
-        if (!storedInfo) {
-          console.error(`Failed to verify Redis storage for DCA: ${dcaKey}`);
-          await telegramNotifier.sendAdminNotification(`⚠️ Failed to store DCA info in Redis: ${dcaKey}`);
-        }
-      } catch (error: any) {
-        console.error('Error storing DCA info in Redis:', error);
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in Redis: ${dcaKey}\nError: ${errorMessage}`);
-      }
-
-      // Store in MongoDB
-      try {
-        await mongoService.saveDcaOrder(event, inputTokenInfo, tokenFullInfo, usdValue);
-        // Verify storage
-        const storedOrder = await mongoService.getDcaOrder(dcaKey);
-        if (!storedOrder) {
-          console.error(`Failed to verify MongoDB storage for DCA: ${dcaKey}`);
-          await telegramNotifier.sendAdminNotification(`⚠️ Failed to store DCA info in MongoDB: ${dcaKey}`);
-        }
-      } catch (error: any) {
-        console.error('Error storing DCA info in MongoDB:', error);
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in MongoDB: ${dcaKey}\nError: ${errorMessage}`);
-      }
+    // Store in MongoDB with message info
+    try {
+      await mongoService.saveDcaOrder(
+        event, 
+        inputTokenInfo, 
+        tokenFullInfo, 
+        usdValue,
+        result ? { 
+          messageId: result.messageId, 
+          chatId: result.chatId 
+        } : undefined
+      );
+    } catch (error: any) {
+      console.error('Error storing DCA info in MongoDB:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in MongoDB: ${event.dcaKey.toBase58()}\nError: ${errorMessage}`);
     }
   }
 
