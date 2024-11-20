@@ -22,7 +22,7 @@ const EXCLUDED_OUTPUT_TOKENS = [
 ];
 
 const MIN_MARKET_VALUE = 1000000; // $1M minimum for either FDV or MCAP
-const MAX_MARKET_VALUE = 50000000; // $1M maximum for both FDV and MCAP
+const MAX_MARKET_VALUE = 50000000; // $50M maximum for both FDV and MCAP
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const MIN_SOL_AMOUNT = 20 * 1e9;
@@ -98,13 +98,6 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     const outputToken = event.outputMint.toBase58();
     const inputToken = event.inputMint.toBase58();
     
-    // Apply SOL amount checks only for SOL input
-    if (inputToken === SOL_MINT && 
-        (event.inDeposited < MIN_SOL_AMOUNT || event.inDeposited > MAX_SOL_AMOUNT)) {
-      console.log(`Skipping DCA: SOL amount outside bounds (${Number(event.inDeposited) / 1e9} SOL)`);
-      return;
-    }
-    
     // Check if token is excluded
     const isExcluded = await redisService.isTokenExcluded(outputToken);
     if (isExcluded) {
@@ -114,13 +107,31 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
     let tokenInfo = await redisService.getTokenInfo(outputToken);
     let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
+    let inputTokenInfo = null;
 
+    // Fetch token info if not in cache
     if (!tokenInfo || !tokenFullInfo) {
       const dexscreenerData = await dexscreenerService.getTokenInfo(outputToken);
       if (dexscreenerData) {
         tokenInfo = dexscreenerData.basic;
         tokenFullInfo = dexscreenerData.full;
         await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
+      }
+    }
+
+    // Get input token info for USD conversion
+    if (inputToken === SOL_MINT) {
+      const solData = await dexscreenerService.getTokenInfo('8HoQnePLqPj4M7PUDzfw8e3Ymdwgc7NLGnaTUapubyvu'); // SOL/USDC pair
+      if (solData) {
+        inputTokenInfo = solData.basic;
+      }
+    } else {
+      inputTokenInfo = await redisService.getTokenInfo(inputToken);
+      if (!inputTokenInfo) {
+        const dexscreenerData = await dexscreenerService.getTokenInfo(inputToken);
+        if (dexscreenerData) {
+          inputTokenInfo = dexscreenerData.basic;
+        }
       }
     }
 
@@ -135,6 +146,12 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     const decimals = inputToken === SOL_MINT ? 1e9 : 1e6;
     const totalBuys = Math.floor(Number(event.inDeposited) / Number(event.inAmountPerCycle));
     const formattedAmount = (Number(event.inDeposited) / decimals).toFixed(2);
+
+    // Calculate USD value
+    let usdValue = 0;
+    if (inputTokenInfo?.price) {
+      usdValue = (Number(event.inDeposited) / decimals) * inputTokenInfo.price;
+    }
 
     const headerEmoji = tokenCount > 5 ? '🔥' : '🔄';
 
@@ -158,7 +175,7 @@ ${headerEmoji} *New DCA Position*${whaleInfo.isWhale ? ' 🐋' : ''}
 👤 *Wallet:* \`${event.userKey.toBase58()}\`
 📈 *CA:* \`${event.outputMint.toBase58()}\`
 
-💰 *Amount:* ${formattedAmount} ${inputToken === SOL_MINT ? 'SOL' : 'Tokens'} ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
+💰 *Amount:* ${formattedAmount} ${inputToken === SOL_MINT ? 'SOL' : inputTokenInfo?.symbol || 'Tokens'} ($${usdValue.toLocaleString(undefined, {maximumFractionDigits: 2})}) ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
 ⏱ *Frequency:* ${frequencyText}
 🎯 *Total Buys:* ${totalBuys}
 📊 *DCA Count:* #${tokenCount} for this token
@@ -175,6 +192,7 @@ ${tokenFullInfo?.website || tokenFullInfo?.twitter || tokenFullInfo?.telegram ? 
 • [Transaction](https://solscan.io/tx/${event.signature})
 • [Token](https://dexscreener.com/solana/${outputToken})
 ━━━━━━━━━━━━━━━━━`;
+
     await telegramNotifier.sendNotification(message);
   }
 
