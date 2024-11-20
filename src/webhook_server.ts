@@ -97,13 +97,6 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     try {
       const dcaKey = new PublicKey(data.dcaKey).toBase58();
       
-      // Log the close event details
-      console.log('Processing DCA close event:', {
-        dcaKey,
-        signature,
-        data
-      });
-
       // Update MongoDB regardless of notification status
       await mongoService.closeDcaOrder(dcaKey, {
         totalInWithdrawn: data.totalInWithdrawn,
@@ -136,18 +129,20 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
 
         try {
           await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
+          await redisService.removeDcaInfo(dcaKey);
         } catch (error: any) {
           console.error('Error sending close notification:', error);
+          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+          console.error(`Failed to send close notification: ${errorMessage}`);
         }
-
-        // Clean up Redis after successful notification
-        await redisService.removeDcaInfo(dcaKey);
       } else {
         console.log(`Skipping close notification for DCA ${dcaKey} - No original message info found`);
       }
 
     } catch (error: any) {
       console.error('Error handling close event:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`Failed to handle close event: ${errorMessage}`);
     }
   }
 
@@ -332,9 +327,10 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
           console.error(`Failed to verify Redis storage for DCA: ${dcaKey}`);
           await telegramNotifier.sendAdminNotification(`⚠️ Failed to store DCA info in Redis: ${dcaKey}`);
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error('Error storing DCA info in Redis:', error);
-        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in Redis: ${dcaKey}\nError: ${error.message}`);
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in Redis: ${dcaKey}\nError: ${errorMessage}`);
       }
 
       // Store in MongoDB
@@ -346,9 +342,10 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
           console.error(`Failed to verify MongoDB storage for DCA: ${dcaKey}`);
           await telegramNotifier.sendAdminNotification(`⚠️ Failed to store DCA info in MongoDB: ${dcaKey}`);
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error('Error storing DCA info in MongoDB:', error);
-        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in MongoDB: ${dcaKey}\nError: ${error.message}`);
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in MongoDB: ${dcaKey}\nError: ${errorMessage}`);
       }
     }
   }
