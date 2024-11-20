@@ -4,14 +4,12 @@ import { PublicKey } from '@solana/web3.js';
 import { TelegramNotifier } from './telegram_bot';
 import { RedisService } from './redis_service';
 import { DexscreenerService, TokenInfo } from './dexscreener_service';
+import { HeliusService } from './helius_service';
 
 const app = express();
 app.use(express.json());
 
 const DCA_PROGRAM_ID = 'DCA265Vj8a9CEuX1eb1LWRnDT7uK6q1xMipnNyatn23M';
-const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const MIN_SOL_AMOUNT = 5 * 1e9;
-const MAX_SOL_AMOUNT = 400 * 1e9;
 
 const EXCLUDED_OUTPUT_TOKENS = [
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
@@ -24,11 +22,18 @@ const EXCLUDED_OUTPUT_TOKENS = [
 ];
 
 const MIN_MARKET_VALUE = 1000000; // $1M minimum for either FDV or MCAP
-const MAX_MARKET_VALUE = 1000000; // $1M maximum for both FDV and MCAP
+const MAX_MARKET_VALUE = 50000000; // $1M maximum for both FDV and MCAP
+
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const MIN_SOL_AMOUNT = 20 * 1e9;
+const MAX_SOL_AMOUNT = 400 * 1e9;
+
+const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   const redisService = new RedisService();
   const dexscreenerService = new DexscreenerService();
+  const heliusService = new HeliusService(HELIUS_API_KEY, redisService);
 
   app.post('/', async (req, reply) => {
     const payload = req.body;
@@ -90,60 +95,74 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   }
 
   async function sendTelegramNotification(event: DcaEvent) {
-    if (event.inputMint.toBase58() === SOL_MINT &&
-        event.inDeposited >= MIN_SOL_AMOUNT &&
-        event.inDeposited <= MAX_SOL_AMOUNT) {
-      
-      const outputToken = event.outputMint.toBase58();
-      
-      // Check if token is excluded
-      const isExcluded = await redisService.isTokenExcluded(outputToken);
-      if (isExcluded) {
-        console.log(`Skipping excluded token: ${outputToken}`);
-        return;
+    const outputToken = event.outputMint.toBase58();
+    const inputToken = event.inputMint.toBase58();
+    
+    // Apply SOL amount checks only for SOL input
+    if (inputToken === SOL_MINT && 
+        (event.inDeposited < MIN_SOL_AMOUNT || event.inDeposited > MAX_SOL_AMOUNT)) {
+      console.log(`Skipping DCA: SOL amount outside bounds (${Number(event.inDeposited) / 1e9} SOL)`);
+      return;
+    }
+    
+    // Check if token is excluded
+    const isExcluded = await redisService.isTokenExcluded(outputToken);
+    if (isExcluded) {
+      console.log(`Skipping excluded token: ${outputToken}`);
+      return;
+    }
+
+    let tokenInfo = await redisService.getTokenInfo(outputToken);
+    let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
+
+    if (!tokenInfo || !tokenFullInfo) {
+      const dexscreenerData = await dexscreenerService.getTokenInfo(outputToken);
+      if (dexscreenerData) {
+        tokenInfo = dexscreenerData.basic;
+        tokenFullInfo = dexscreenerData.full;
+        await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
       }
+    }
 
-      let tokenInfo = await redisService.getTokenInfo(outputToken);
-      let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
+    const tokenCount = await redisService.incrementTokenCount(outputToken);
 
-      if (!tokenInfo || !tokenFullInfo) {
-        const dexscreenerData = await dexscreenerService.getTokenInfo(outputToken);
-        if (dexscreenerData) {
-          tokenInfo = dexscreenerData.basic;
-          tokenFullInfo = dexscreenerData.full;
-          await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
-        }
-      }
+    const frequencyInHours = event.cycleFrequency / 3600;
+    const frequencyText = frequencyInHours < 1 
+      ? `Every ${Math.round(frequencyInHours * 60)} minutes`
+      : `Every ${frequencyInHours.toFixed(2)} hours`;
 
-      // Skip if both FDV and MCAP are above maximum
-      if (tokenInfo && tokenInfo.fdv > MAX_MARKET_VALUE && tokenInfo.mc > MAX_MARKET_VALUE) {
-        console.log(`Skipping high market value token: ${outputToken} (FDV: ${tokenInfo.fdv}, MCAP: ${tokenInfo.mc})`);
-        return;
-      }
+    // Handle decimals based on input token
+    const decimals = inputToken === SOL_MINT ? 1e9 : 1e6;
+    const totalBuys = Math.floor(Number(event.inDeposited) / Number(event.inAmountPerCycle));
+    const formattedAmount = (Number(event.inDeposited) / decimals).toFixed(2);
 
-      const tokenCount = await redisService.incrementTokenCount(outputToken);
+    const headerEmoji = tokenCount > 5 ? '🔥' : '🔄';
 
-      const frequencyInHours = event.cycleFrequency / 3600;
-      const frequencyText = frequencyInHours < 1 
-        ? `Every ${Math.round(frequencyInHours * 60)} minutes`
-        : `Every ${frequencyInHours.toFixed(2)} hours`;
+    // Get whale information
+    const whaleInfo = await heliusService.getWhaleInfo(
+      event.userKey.toBase58(),
+      event.outputMint.toBase58()
+    );
 
-      const totalBuys = Math.floor(Number(event.inDeposited) / Number(event.inAmountPerCycle));
+    const whaleSection = whaleInfo.isWhale ? `
+🐋 *Whale Alert:*
+${whaleInfo.tokens.map(token => 
+  `• ${token.token_name}: $${token.total_price.toLocaleString()}`
+).join('\n')}
+` : '';
 
-      const headerEmoji = tokenCount > 5 ? '🔥' : '🔄';
-
-      const message = `
+    const message = `
 ━━━━━━━━━━━━━━━━━
-${headerEmoji} *New SOL DCA Position*
+${headerEmoji} *New DCA Position*${whaleInfo.isWhale ? ' 🐋' : ''}
 
 👤 *Wallet:* \`${event.userKey.toBase58()}\`
 📈 *CA:* \`${event.outputMint.toBase58()}\`
 
-💰 *Amount:* ${(Number(event.inDeposited) / 1e9).toFixed(2)} SOL ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
+💰 *Amount:* ${formattedAmount} ${inputToken === SOL_MINT ? 'SOL' : 'Tokens'} ➜ ${tokenInfo ? `${tokenInfo.name} (${tokenInfo.symbol})` : outputToken}
 ⏱ *Frequency:* ${frequencyText}
 🎯 *Total Buys:* ${totalBuys}
 📊 *DCA Count:* #${tokenCount} for this token
-
+${whaleSection}
 💎 *Market Metrics:*
 • MC: ${tokenInfo ? formatMarketValue(tokenInfo.mc) : 'N/A'}
 • FDV: ${tokenInfo ? formatMarketValue(tokenInfo.fdv) : 'N/A'}
@@ -156,8 +175,7 @@ ${tokenFullInfo?.website || tokenFullInfo?.twitter || tokenFullInfo?.telegram ? 
 • [Transaction](https://solscan.io/tx/${event.signature})
 • [Token](https://dexscreener.com/solana/${outputToken})
 ━━━━━━━━━━━━━━━━━`;
-      await telegramNotifier.sendNotification(message);
-    }
+    await telegramNotifier.sendNotification(message);
   }
 
   app.listen(port, () => {

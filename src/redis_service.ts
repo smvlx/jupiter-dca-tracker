@@ -107,4 +107,15 @@ export class RedisService {
       timestamp
     }), 'EX', 86400 * 7); // Keep history for 7 days
   }
-} 
+
+  async get(key: string): Promise<string | null> {
+    return await this.client.get(key);
+  }
+
+  async set(key: string, value: string, expirationSeconds?: number): Promise<'OK'> {
+    if (expirationSeconds) {
+      return await this.client.set(key, value, 'EX', expirationSeconds);
+    }
+    return await this.client.set(key, value);
+  }
+}
