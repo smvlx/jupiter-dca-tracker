@@ -83,6 +83,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
         await sendTelegramNotification(dcaEvent);
       } else if (closeEvent) {
+        console.log("DCA CLOSE:  ", closeEvent.data, tx.signature)
         await handleCloseEvent(closeEvent.data, tx.signature);
       }
     } catch (error) {
