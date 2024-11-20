@@ -97,7 +97,14 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     try {
       const dcaKey = new PublicKey(data.dcaKey).toBase58();
       
-      // Update MongoDB regardless of notification status
+      // Get DCA order from MongoDB first
+      const dcaOrder = await mongoService.getDcaOrder(dcaKey);
+      if (!dcaOrder) {
+        console.log(`DCA order not found in MongoDB: ${dcaKey}`);
+        return;
+      }
+
+      // Update MongoDB with close data
       await mongoService.closeDcaOrder(dcaKey, {
         totalInWithdrawn: data.totalInWithdrawn,
         totalOutWithdrawn: data.totalOutWithdrawn,
@@ -105,20 +112,32 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
         userClosed: data.userClosed
       });
 
-      // Get stored info from Redis
+      // Get stored info from Redis as fallback
       const storedInfo = await redisService.getDcaInfo(dcaKey);
-      
-      // Only send notification if we have the original message info
-      if (storedInfo && storedInfo.messageId && storedInfo.chatId) {
-        const duration = Math.floor((Date.now() - storedInfo.startTime) / 1000);
-        const durationText = formatDuration(duration);
+      let chatId = storedInfo?.chatId;
+      let messageId = storedInfo?.messageId;
 
-        const closeMessage = `
+      // If Redis info is missing, get subscribers from Redis and send as new message
+      if (!chatId || !messageId) {
+        const subscribers = await redisService.getAllTelegramUsers();
+        if (subscribers.length === 0) {
+          console.log('No subscribers found for notifications');
+          return;
+        }
+        chatId = subscribers[0]; // Send to first subscriber (usually admin)
+      }
+
+      const duration = Math.floor((Date.now() - dcaOrder.createdAt) / 1000);
+      const durationText = formatDuration(duration);
+
+      const totalBuys = Math.floor(Number(dcaOrder.inDeposited) / Number(dcaOrder.inAmountPerCycle));
+
+      const closeMessage = `
 ━━━━━━━━━━━━━━━━━
 🔚 *DCA Position Closed*
 
 ⏱ *Duration:* ${durationText}
-🎯 *Total Buys:* ${storedInfo.totalBuys}
+🎯 *Total Buys:* ${totalBuys}
 ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
 💰 *Total In:* ${(Number(data.totalInWithdrawn) / 1e6).toFixed(2)}
 💰 *Total Out:* ${(Number(data.totalOutWithdrawn) / 1e6).toFixed(2)}
@@ -127,16 +146,28 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
 🔍 [Close Transaction](https://solscan.io/tx/${signature})
 ━━━━━━━━━━━━━━━━━`;
 
-        try {
-          await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
-          await redisService.removeDcaInfo(dcaKey);
-        } catch (error: any) {
-          console.error('Error sending close notification:', error);
-          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-          console.error(`Failed to send close notification: ${errorMessage}`);
+      try {
+        if (messageId) {
+          // Try to send as reply if we have the original message ID
+          await telegramNotifier.sendCloseNotification(closeMessage, chatId, messageId);
+        } else {
+          // Send as new message if we don't have the original message ID
+          await telegramNotifier.sendNotification({
+            text: closeMessage,
+            buttons: [[
+              { text: 'Transaction', url: `https://solscan.io/tx/${signature}` }
+            ]]
+          });
         }
-      } else {
-        console.log(`Skipping close notification for DCA ${dcaKey} - No original message info found`);
+      } catch (error: any) {
+        console.error('Error sending close notification:', error);
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+        console.error(`Failed to send close notification: ${errorMessage}`);
+      }
+
+      // Clean up Redis data if it exists
+      if (storedInfo) {
+        await redisService.removeDcaInfo(dcaKey);
       }
 
     } catch (error: any) {
