@@ -97,7 +97,14 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
     try {
       const dcaKey = new PublicKey(data.dcaKey).toBase58();
       
-      // Close order in MongoDB with all the data
+      // Log the close event details
+      console.log('Processing DCA close event:', {
+        dcaKey,
+        signature,
+        data
+      });
+
+      // Update MongoDB regardless of notification status
       await mongoService.closeDcaOrder(dcaKey, {
         totalInWithdrawn: data.totalInWithdrawn,
         totalOutWithdrawn: data.totalOutWithdrawn,
@@ -108,30 +115,12 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       // Get stored info from Redis
       const storedInfo = await redisService.getDcaInfo(dcaKey);
       
-      if (!storedInfo) {
-        console.log(`No stored info found for closed DCA: ${dcaKey}. Sending notification to admin.`);
-        // Send notification to admin about missing stored info
-        const adminMessage = `
-━━━━━━━━━━━━━━━━━
-⚠️ *DCA Close Without Original Message*
+      // Only send notification if we have the original message info
+      if (storedInfo && storedInfo.messageId && storedInfo.chatId) {
+        const duration = Math.floor((Date.now() - storedInfo.startTime) / 1000);
+        const durationText = formatDuration(duration);
 
-🔑 DCA Key: \`${dcaKey}\`
-💰 Total In Withdrawn: ${(Number(data.totalInWithdrawn) / 1e6).toFixed(2)}
-💰 Total Out Withdrawn: ${(Number(data.totalOutWithdrawn) / 1e6).toFixed(2)}
-💰 Unfilled Amount: ${(Number(data.unfilledAmount) / 1e6).toFixed(2)}
-👤 User Closed: ${data.userClosed ? 'Yes' : 'No'}
-
-🔍 [Close Transaction](https://solscan.io/tx/${signature})
-━━━━━━━━━━━━━━━━━`;
-        
-        await telegramNotifier.sendAdminNotification(adminMessage);
-        return;
-      }
-
-      const duration = Math.floor((Date.now() - storedInfo.startTime) / 1000);
-      const durationText = formatDuration(duration);
-
-      const closeMessage = `
+        const closeMessage = `
 ━━━━━━━━━━━━━━━━━
 🔚 *DCA Position Closed*
 
@@ -145,22 +134,19 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
 🔍 [Close Transaction](https://solscan.io/tx/${signature})
 ━━━━━━━━━━━━━━━━━`;
 
-      try {
-        await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
-      } catch (error) {
-        console.error('Error sending close notification:', error);
-        // Try sending as a new message if reply fails
-        await telegramNotifier.sendNotification({
-          text: closeMessage,
-          buttons: [[
-            { text: 'Transaction', url: `https://solscan.io/tx/${signature}` }
-          ]]
-        });
+        try {
+          await telegramNotifier.sendCloseNotification(closeMessage, storedInfo.chatId, storedInfo.messageId);
+        } catch (error: any) {
+          console.error('Error sending close notification:', error);
+        }
+
+        // Clean up Redis after successful notification
+        await redisService.removeDcaInfo(dcaKey);
+      } else {
+        console.log(`Skipping close notification for DCA ${dcaKey} - No original message info found`);
       }
 
-      await redisService.removeDcaInfo(dcaKey);
-
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error handling close event:', error);
     }
   }
@@ -321,23 +307,50 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
       ]
     ];
 
+    // Store DCA info with verification
     const result = await telegramNotifier.sendNotification({
       text: messageText,
       buttons: buttons
     });
 
-    // Store DCA info for later reference
     if (result) {
-      await redisService.storeDcaInfo(event.dcaKey.toBase58(), {
+      const dcaKey = event.dcaKey.toBase58();
+      
+      // Store in Redis
+      const dcaInfo = {
         messageId: result.messageId,
         chatId: result.chatId,
         startTime: Date.now(),
         totalBuys: totalBuys
-      });
-    }
+      };
+      
+      try {
+        await redisService.storeDcaInfo(dcaKey, dcaInfo);
+        // Verify storage
+        const storedInfo = await redisService.getDcaInfo(dcaKey);
+        if (!storedInfo) {
+          console.error(`Failed to verify Redis storage for DCA: ${dcaKey}`);
+          await telegramNotifier.sendAdminNotification(`⚠️ Failed to store DCA info in Redis: ${dcaKey}`);
+        }
+      } catch (error) {
+        console.error('Error storing DCA info in Redis:', error);
+        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in Redis: ${dcaKey}\nError: ${error.message}`);
+      }
 
-    // Save to MongoDB
-    await mongoService.saveDcaOrder(event, inputTokenInfo, tokenFullInfo, usdValue);
+      // Store in MongoDB
+      try {
+        await mongoService.saveDcaOrder(event, inputTokenInfo, tokenFullInfo, usdValue);
+        // Verify storage
+        const storedOrder = await mongoService.getDcaOrder(dcaKey);
+        if (!storedOrder) {
+          console.error(`Failed to verify MongoDB storage for DCA: ${dcaKey}`);
+          await telegramNotifier.sendAdminNotification(`⚠️ Failed to store DCA info in MongoDB: ${dcaKey}`);
+        }
+      } catch (error) {
+        console.error('Error storing DCA info in MongoDB:', error);
+        await telegramNotifier.sendAdminNotification(`⚠️ Error storing DCA in MongoDB: ${dcaKey}\nError: ${error.message}`);
+      }
+    }
   }
 
   app.listen(port, () => {

@@ -88,6 +88,15 @@ export class MongoService {
     });
   }
 
+  async getDcaOrder(dcaKey: string) {
+    try {
+      return await DcaOrder.findOne({ dcaKey });
+    } catch (error) {
+      console.error('Error getting DCA order from MongoDB:', error);
+      return null;
+    }
+  }
+
   async saveDcaOrder(
     event: DcaEvent, 
     inputTokenInfo: TokenInfo | null, 
@@ -95,6 +104,13 @@ export class MongoService {
     usdAmount: number
   ) {
     try {
+      // Check if order already exists
+      const existingOrder = await this.getDcaOrder(event.dcaKey.toBase58());
+      if (existingOrder) {
+        console.log(`DCA order already exists: ${event.dcaKey.toBase58()}`);
+        return;
+      }
+
       const order = new DcaOrder({
         signature: event.signature,
         userKey: event.userKey.toBase58(),
@@ -122,9 +138,10 @@ export class MongoService {
       });
 
       await order.save();
-      console.log(`DCA order saved to MongoDB: ${event.signature}`);
+      console.log(`DCA order saved to MongoDB: ${event.dcaKey.toBase58()}`);
     } catch (error) {
       console.error('Error saving DCA order to MongoDB:', error);
+      throw error; // Propagate error for handling in webhook server
     }
   }
 
