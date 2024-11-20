@@ -43,6 +43,10 @@ const dcaOrderSchema = new mongoose.Schema({
 const DcaOrder = mongoose.model('DcaOrder', dcaOrderSchema);
 
 export class MongoService {
+  private retryAttempts = 0;
+  private readonly MAX_RETRIES = 5;
+  private readonly RETRY_DELAY = 5000;
+
   constructor() {
     this.connect();
   }
@@ -54,16 +58,34 @@ export class MongoService {
         throw new Error('MONGODB_URL is not set in environment variables');
       }
 
-      // Add mongodb:// prefix if not present
-      const connectionString = mongoUrl.startsWith('mongodb://') || mongoUrl.startsWith('mongodb+srv://') 
-        ? mongoUrl 
-        : `mongodb://${mongoUrl}`;
+      await mongoose.connect(mongoUrl, {
+        serverSelectionTimeoutMS: 5000,
+        retryWrites: true,
+        w: 'majority',
+        retryReads: true,
+      });
 
-      await mongoose.connect(connectionString);
       console.log('Connected to MongoDB');
+      this.retryAttempts = 0; // Reset retry counter on successful connection
     } catch (error) {
       console.error('MongoDB connection error:', error);
+      
+      if (this.retryAttempts < this.MAX_RETRIES) {
+        this.retryAttempts++;
+        console.log(`Retrying connection (${this.retryAttempts}/${this.MAX_RETRIES}) in ${this.RETRY_DELAY}ms...`);
+        setTimeout(() => this.connect(), this.RETRY_DELAY);
+      } else {
+        console.error('Max retry attempts reached. Please check MongoDB configuration.');
+      }
     }
+
+    // Handle disconnection
+    mongoose.connection.on('disconnected', () => {
+      console.log('MongoDB disconnected. Attempting to reconnect...');
+      if (this.retryAttempts < this.MAX_RETRIES) {
+        this.connect();
+      }
+    });
   }
 
   async saveDcaOrder(
