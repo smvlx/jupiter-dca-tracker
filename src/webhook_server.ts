@@ -25,10 +25,13 @@ const MIN_MARKET_VALUE = 1000000; // $1M minimum for either FDV or MCAP
 const MAX_MARKET_VALUE = 50000000; // $50M maximum for both FDV and MCAP
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
-const MIN_SOL_AMOUNT = 20 * 1e9;
-const MAX_SOL_AMOUNT = 400 * 1e9;
 
 const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
+
+const MIN_TOKEN_AMOUNT_USD = 1000;    // $100 minimum for token inputs
+const MAX_TOKEN_AMOUNT_USD = 300000;  // $50k maximum for token inputs
+const MIN_SOL_AMOUNT = 10 * 1e9;    // 0.5 SOL minimum
+const MAX_SOL_AMOUNT = 500 * 1e9;    // 500 SOL maximum
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
   const redisService = new RedisService();
@@ -128,6 +131,25 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       }
     }
 
+    // Check input amounts
+    const decimals = (inputToken === SOL_MINT ? 1e9 : 1e6);
+    const inputAmount = Number(event.inDeposited);
+    
+    if (inputToken === SOL_MINT) {
+      // Check SOL amount
+      if (inputAmount < MIN_SOL_AMOUNT || inputAmount > MAX_SOL_AMOUNT) {
+        console.log(`Skipping DCA: SOL amount outside bounds (${inputAmount / 1e9} SOL)`);
+        return;
+      }
+    } else if (inputTokenInfo?.price) {
+      // Check USD value for other tokens
+      const usdValue = (inputAmount / decimals) * inputTokenInfo.price;
+      if (usdValue < MIN_TOKEN_AMOUNT_USD || usdValue > MAX_TOKEN_AMOUNT_USD) {
+        console.log(`Skipping DCA: Token amount outside bounds ($${usdValue.toFixed(2)})`);
+        return;
+      }
+    }
+
     // Check market cap and FDV thresholds
     if (tokenInfo) {
       const mcapTooLow = tokenInfo.mc < MIN_MARKET_VALUE;
@@ -151,7 +173,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
       : `Every ${frequencyInHours.toFixed(2)} hours`;
 
     // Handle decimals based on input token
-    const decimals = inputToken === SOL_MINT ? 1e9 : 1e6;
+    //const decimals = inputToken === SOL_MINT ? 1e9 : 1e6;
     const totalBuys = Math.floor(Number(event.inDeposited) / Number(event.inAmountPerCycle));
     const formattedAmount = (Number(event.inDeposited) / decimals).toFixed(2);
 
