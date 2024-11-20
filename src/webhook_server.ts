@@ -107,6 +107,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
     let tokenInfo = await redisService.getTokenInfo(outputToken);
     let tokenFullInfo = await redisService.getTokenFullInfo(outputToken);
+    let inputTokenInfo = await redisService.getTokenInfo(inputToken);
 
     // Fetch token info if not in cache
     if (!tokenInfo || !tokenFullInfo) {
@@ -115,6 +116,15 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
         tokenInfo = dexscreenerData.basic;
         tokenFullInfo = dexscreenerData.full;
         await redisService.setTokenInfo(outputToken, tokenInfo, tokenFullInfo);
+      }
+    }
+
+    // Get input token info for USD conversion
+    if (!inputTokenInfo) {
+      const dexscreenerData = await dexscreenerService.getTokenInfo(inputToken);
+      if (dexscreenerData) {
+        inputTokenInfo = dexscreenerData.basic;
+        await redisService.setTokenInfo(inputToken, dexscreenerData.basic, dexscreenerData.full);
       }
     }
 
@@ -130,24 +140,6 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
           MCAP: ${tokenInfo.mc} (min: ${MIN_MARKET_VALUE}, max: ${MAX_MARKET_VALUE})
           FDV: ${tokenInfo.fdv} (min: ${MIN_MARKET_VALUE}, max: ${MAX_MARKET_VALUE})`);
         return;
-      }
-    }
-
-    let inputTokenInfo = null;
-
-    // Get input token info for USD conversion
-    if (inputToken === SOL_MINT) {
-      const solData = await dexscreenerService.getTokenInfo('8HoQnePLqPj4M7PUDzfw8e3Ymdwgc7NLGnaTUapubyvu');
-      if (solData) {
-        inputTokenInfo = solData.basic;
-      }
-    } else {
-      inputTokenInfo = await redisService.getTokenInfo(inputToken);
-      if (!inputTokenInfo) {
-        const dexscreenerData = await dexscreenerService.getTokenInfo(inputToken);
-        if (dexscreenerData) {
-          inputTokenInfo = dexscreenerData.basic;
-        }
       }
     }
 
