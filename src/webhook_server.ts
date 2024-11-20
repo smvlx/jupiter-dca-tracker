@@ -6,6 +6,7 @@ import { RedisService } from './redis_service';
 import { DexscreenerService, TokenInfo } from './dexscreener_service';
 import { HeliusService } from './helius_service';
 import { MongoService } from './mongo_service';
+import { AnalysisService } from './analysis_service';
 
 const app = express();
 app.use(express.json());
@@ -39,6 +40,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   const dexscreenerService = new DexscreenerService();
   const heliusService = new HeliusService(HELIUS_API_KEY, redisService);
   const mongoService = new MongoService();
+  const analysisService = new AnalysisService(mongoService);
 
   app.post('/', async (req, reply) => {
     const payload = req.body;
@@ -56,6 +58,50 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
   app.get('/', (req, reply) => {
     reply.status(200).send({ status: "OK" });
+  });
+
+  app.get('/analysis/performance/:dcaKey', async (req, reply) => {
+    try {
+      const { dcaKey } = req.params;
+      const performance = await analysisService.analyzeDcaPerformance(dcaKey);
+      reply.send(performance);
+    } catch (error) {
+      reply.status(500).send({ error: 'Failed to analyze DCA performance' });
+    }
+  });
+
+  app.get('/analysis/strategies', async (req, reply) => {
+    try {
+      const strategies = await analysisService.getTopPerformingStrategies();
+      reply.send(strategies);
+    } catch (error) {
+      reply.status(500).send({ error: 'Failed to get top performing strategies' });
+    }
+  });
+
+  telegramNotifier.addCommand('/analyze', async (msg) => {
+    try {
+      const strategies = await analysisService.getTopPerformingStrategies();
+      const message = `
+📊 *DCA Analysis Report*
+
+🕒 *Best Times to Start DCA:*
+${strategies.bestHours.map(h => `• ${h.hour}:00 UTC (${h.avgROI.toFixed(2)}% avg ROI, ${h.count} DCAs)`).join('\n')}
+
+📅 *Best Days:*
+${strategies.bestDays.map(d => `• ${getDayName(d.day)} (${d.avgROI.toFixed(2)}% avg ROI, ${d.count} DCAs)`).join('\n')}
+
+💎 *Optimal Market Conditions:*
+${strategies.optimalConditions.map(c => 
+  `• MCap: ${c.mcapRange}, Price: ${c.priceAction}, Liq: ${c.liquidity}
+   ROI: ${c.avgROI.toFixed(2)}% (${c.count} DCAs)`
+).join('\n')}`;
+
+      await telegramNotifier.sendAdminNotification(message);
+    } catch (error) {
+      console.error('Error running analysis:', error);
+      await telegramNotifier.sendAdminNotification('❌ Error running analysis');
+    }
   });
 
   async function processTransaction(tx: any) {
@@ -386,4 +432,8 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
   app.listen(port, () => {
     console.log(`Webhook server listening on port ${port}`);
   });
+}
+
+function getDayName(day: number): string {
+  return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day];
 }

@@ -259,4 +259,18 @@ export class TelegramNotifier {
       return false;
     }
   }
+
+  addCommand(command: string, handler: (msg: any) => Promise<void>) {
+    this.bot.onText(new RegExp(command), async (msg) => {
+      try {
+        if (!this.isAdmin(msg.from?.id || 0)) {
+          await this.bot.sendMessage(msg.chat.id, '⛔️ This command is only available to admins.');
+          return;
+        }
+        await handler(msg);
+      } catch (error) {
+        console.error(`Error handling command ${command}:`, error);
+      }
+    });
+  }
 }

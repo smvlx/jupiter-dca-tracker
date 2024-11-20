@@ -63,6 +63,23 @@ const dcaOrderSchema = new mongoose.Schema({
     type: String,
     enum: ['active', 'closed'],
     default: 'active'
+  },
+  performance: {
+    entryPrice: Number,      // First buy price
+    exitPrice: Number,       // Last/current price
+    totalROI: Number,        // Overall ROI percentage
+    roiPerDay: Number,       // Daily ROI
+    timeOfFirstBuy: Number,  // When first buy happened
+    buyTiming: {
+      hourOfDay: Number,     // 0-23 hour when DCA was created
+      dayOfWeek: Number,     // 0-6 (Sunday-Saturday)
+    },
+    marketConditions: {
+      priceAction24h: Number,  // Price change 24h before first buy
+      volumeChange24h: Number, // Volume change 24h before first buy
+      mcapAtEntry: Number,     // Market cap at entry
+      liquidityAtEntry: Number // Liquidity at entry
+    }
   }
 }, { timestamps: true });
 
@@ -303,6 +320,27 @@ export class MongoService {
     } catch (error) {
       console.error('Error getting token ATH metrics:', error);
       return null;
+    }
+  }
+
+  async updateDcaPerformance(dcaKey: string, performance: any) {
+    try {
+      await DcaOrder.updateOne(
+        { dcaKey },
+        { $set: { performance } }
+      );
+      console.log(`Performance metrics updated for DCA: ${dcaKey}`);
+    } catch (error) {
+      console.error('Error updating DCA performance:', error);
+    }
+  }
+
+  async getDcaOrders(query: any) {
+    try {
+      return await DcaOrder.find(query).sort({ createdAt: -1 });
+    } catch (error) {
+      console.error('Error getting DCA orders:', error);
+      return [];
     }
   }
 } 
