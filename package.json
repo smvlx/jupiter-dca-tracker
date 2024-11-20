@@ -15,6 +15,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.17.1",
     "ioredis": "^5.4.1",
+    "mongoose": "^8.8.2",
     "node-telegram-bot-api": "^0.61.0"
   },
   "devDependencies": {

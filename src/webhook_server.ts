@@ -5,6 +5,7 @@ import { TelegramNotifier } from './telegram_bot';
 import { RedisService } from './redis_service';
 import { DexscreenerService, TokenInfo } from './dexscreener_service';
 import { HeliusService } from './helius_service';
+import { MongoService } from './mongo_service';
 
 const app = express();
 app.use(express.json());
@@ -37,6 +38,7 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   const redisService = new RedisService();
   const dexscreenerService = new DexscreenerService();
   const heliusService = new HeliusService(HELIUS_API_KEY, redisService);
+  const mongoService = new MongoService();
 
   app.post('/', async (req, reply) => {
     const payload = req.body;
@@ -94,6 +96,15 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
   async function handleCloseEvent(data: any, signature: string) {
     try {
       const dcaKey = new PublicKey(data.dcaKey).toBase58();
+      
+      // Close order in MongoDB with all the data
+      await mongoService.closeDcaOrder(dcaKey, {
+        totalInWithdrawn: data.totalInWithdrawn,
+        totalOutWithdrawn: data.totalOutWithdrawn,
+        unfilledAmount: data.unfilledAmount,
+        userClosed: data.userClosed
+      });
+
       const storedInfo = await redisService.getDcaInfo(dcaKey);
       
       if (!storedInfo) {
@@ -110,6 +121,8 @@ export function startWebhookServer(port: number, telegramNotifier: TelegramNotif
 
 ⏱ *Duration:* ${durationText}
 🎯 *Total Buys:* ${storedInfo.totalBuys}
+${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
+💰 *Unfilled Amount:* ${(Number(data.unfilledAmount) / 1e6).toFixed(2)}
 
 🔍 [Close Transaction](https://solscan.io/tx/${signature})
 ━━━━━━━━━━━━━━━━━`;
@@ -292,6 +305,9 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
         totalBuys: totalBuys
       });
     }
+
+    // Save to MongoDB
+    await mongoService.saveDcaOrder(event, inputTokenInfo, tokenFullInfo, usdValue);
   }
 
   app.listen(port, () => {
