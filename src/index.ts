@@ -1,5 +1,6 @@
 import { startWebhookServer } from './webhook_server';
 import { RedisService } from './redis_service';
+import { MongoService } from './mongo_service';
 import { TelegramNotifier } from './telegram_bot';
 import dotenv from 'dotenv';
 
@@ -16,29 +17,22 @@ async function main() {
 
   try {
     const redisService = new RedisService();
-    const telegramNotifier = new TelegramNotifier(TELEGRAM_BOT_TOKEN, redisService);
-
-    // Wait for bot to initialize
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    // Check if bot is healthy
-    if (!await telegramNotifier.isHealthy()) {
-      console.error('Failed to initialize Telegram bot properly');
-      process.exit(1);
-    }
+    const mongoService = new MongoService();
+    const telegramNotifier = new TelegramNotifier(
+      TELEGRAM_BOT_TOKEN, 
+      redisService,
+      mongoService
+    );
 
     startWebhookServer(PORT, telegramNotifier);
-    console.log(`DCA Tracker webhook server is running on port ${PORT}. Press Ctrl+C to stop.`);
+    console.log(`DCA Tracker webhook server is running on port ${PORT}`);
   } catch (error) {
     console.error('Failed to start application:', error);
     process.exit(1);
   }
 }
 
-main().catch(error => {
-  console.error('Unhandled error in main:', error);
-  process.exit(1);
-});
+main().catch(console.error);
 
 // Handle process termination
 process.on('SIGTERM', () => {
