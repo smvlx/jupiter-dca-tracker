@@ -349,4 +349,36 @@ export class MongoService {
       return [];
     }
   }
+
+  async getStats() {
+    try {
+      const [dcaStats, activeUsers] = await Promise.all([
+        // Get DCA statistics
+        DcaOrder.aggregate([
+          {
+            $group: {
+              _id: '$status',
+              count: { $sum: 1 },
+              totalUsdVolume: { $sum: '$inputTokenInfo.usdAmount' }
+            }
+          }
+        ]),
+        // Get unique users who created DCAs
+        DcaOrder.distinct('userKey')
+      ]);
+
+      const stats = {
+        totalDcas: dcaStats.reduce((acc, stat) => acc + stat.count, 0),
+        activeDcas: dcaStats.find(s => s._id === 'active')?.count || 0,
+        closedDcas: dcaStats.find(s => s._id === 'closed')?.count || 0,
+        totalUsdVolume: dcaStats.reduce((acc, stat) => acc + (stat.totalUsdVolume || 0), 0),
+        uniqueUsers: activeUsers.length
+      };
+
+      return stats;
+    } catch (error) {
+      console.error('Error getting stats:', error);
+      return null;
+    }
+  }
 } 

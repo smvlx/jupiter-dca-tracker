@@ -1,5 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { RedisService } from './redis_service';
+import { MongoService } from './mongo_service';
 
 export interface MessageWithButtons {
   text: string;
@@ -17,11 +18,13 @@ export interface MessageResult {
 export class TelegramNotifier {
   private bot: TelegramBot;
   private redisService: RedisService;
+  private mongoService: MongoService;
   private adminId: string;
 
-  constructor(token: string, redisService: RedisService) {
+  constructor(token: string, redisService: RedisService, mongoService: MongoService) {
     this.bot = new TelegramBot(token, { polling: true });
     this.redisService = redisService;
+    this.mongoService = mongoService;
     this.adminId = process.env.ADMIN_USER_ID || '';
     this.setupCommands();
   }
@@ -42,7 +45,8 @@ export class TelegramNotifier {
     const adminCommands = [
       { command: '/exclude', description: 'Exclude a token from notifications' },
       { command: '/include', description: 'Include a previously excluded token' },
-      { command: '/listexcluded', description: 'List all excluded tokens' }
+      { command: '/listexcluded', description: 'List all excluded tokens' },
+      { command: '/stats', description: 'Get bot statistics' }
     ];
 
     // Set commands based on user type
@@ -169,6 +173,48 @@ export class TelegramNotifier {
       ).join('\n')}`;
 
       await this.bot.sendMessage(msg.chat.id, message, { parse_mode: 'Markdown' });
+    });
+
+    this.bot.onText(/\/stats/, async (msg) => {
+      if (!this.isAdmin(msg.from?.id || 0)) {
+        await this.bot.sendMessage(msg.chat.id, '⛔️ This command is only available to admins.');
+        return;
+      }
+
+      try {
+        const stats = await this.mongoService.getStats();
+        if (!stats) {
+          await this.bot.sendMessage(msg.chat.id, '❌ Failed to get statistics');
+          return;
+        }
+
+        const subscribers = await this.redisService.getAllTelegramUsers();
+
+        const message = `
+📊 *Bot Statistics*
+
+👥 *Users:*
+• Bot Subscribers: ${subscribers.length}
+• Unique DCA Users: ${stats.uniqueUsers}
+
+📈 *DCA Activity:*
+• Total DCAs: ${stats.totalDcas}
+• Active DCAs: ${stats.activeDcas}
+• Closed DCAs: ${stats.closedDcas}
+
+💰 *Volume:*
+• Total Volume: $${stats.totalUsdVolume.toLocaleString(undefined, {
+  maximumFractionDigits: 2
+})}
+• Avg. per DCA: $${(stats.totalUsdVolume / stats.totalDcas).toLocaleString(undefined, {
+  maximumFractionDigits: 2
+})}`;
+
+        await this.bot.sendMessage(msg.chat.id, message, { parse_mode: 'Markdown' });
+      } catch (error) {
+        console.error('Error sending stats:', error);
+        await this.bot.sendMessage(msg.chat.id, '❌ Error getting statistics');
+      }
     });
   }
 
