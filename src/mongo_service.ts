@@ -87,8 +87,45 @@ const dcaOrderSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
+// Add this schema to mongo_service.ts
+const userPreferencesSchema = new mongoose.Schema({
+  chatId: Number,
+  filters: {
+    minAmount: Number,
+    maxAmount: Number,
+    excludedTokens: [String],
+    includedTokens: [String],
+    useIncludeList: Boolean
+  }
+}, { timestamps: true });
+
 const DcaOrder = mongoose.model('DcaOrder', dcaOrderSchema);
 const TokenMetrics = mongoose.model('TokenMetrics', tokenMetricsSchema);
+const UserPreferences = mongoose.model('UserPreferences', userPreferencesSchema);
+
+// Add default global filters
+const DEFAULT_FILTERS = {
+  minAmount: 1000,    // $1000 minimum
+  maxAmount: 300000,  // $300k maximum
+  excludedTokens: [
+    'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',  // USDC
+    'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',  // USDT
+    'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',  // jitoSOL
+    'bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1',   // bSOL
+    'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So'    // mSOL
+  ],
+  includedTokens: [],
+  useIncludeList: false
+};
+
+// Add this interface to define the filter structure
+interface UserFilters {
+  minAmount: number;
+  maxAmount: number;
+  excludedTokens: string[];
+  includedTokens: string[];
+  useIncludeList: boolean;
+}
 
 export class MongoService {
   private retryAttempts = 0;
@@ -379,6 +416,44 @@ export class MongoService {
     } catch (error) {
       console.error('Error getting stats:', error);
       return null;
+    }
+  }
+
+  async getUserPreferences(chatId: number) {
+    try {
+      let prefs = await UserPreferences.findOne({ chatId });
+      if (!prefs) {
+        // Create preferences with default filters
+        prefs = await UserPreferences.create({
+          chatId,
+          filters: DEFAULT_FILTERS
+        });
+      }
+      return prefs;
+    } catch (error) {
+      console.error('Error getting user preferences:', error);
+      return null;
+    }
+  }
+
+  async updateUserPreferences(chatId: number, filters: Partial<UserFilters>) {
+    try {
+      const currentPrefs = await UserPreferences.findOne({ chatId });
+      const updatedFilters = {
+        ...DEFAULT_FILTERS,
+        ...(currentPrefs?.filters || {}),
+        ...filters
+      };
+
+      await UserPreferences.findOneAndUpdate(
+        { chatId },
+        { $set: { filters: updatedFilters } },
+        { upsert: true }
+      );
+      return true;
+    } catch (error) {
+      console.error('Error updating user preferences:', error);
+      return false;
     }
   }
 } 

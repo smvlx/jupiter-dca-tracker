@@ -371,6 +371,37 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
       ]
     ];
 
+    const subscribers = await redisService.getAllTelegramUsers();
+    
+    for (const chatId of subscribers) {
+      const userPrefs = await mongoService.getUserPreferences(chatId);
+      if (!userPrefs) continue;
+
+      const filters = userPrefs.filters;
+      
+      // Check amount
+      if (filters?.minAmount != null && filters?.maxAmount != null) {
+        if (usdValue < filters.minAmount || usdValue > filters.maxAmount) {
+          console.log(`Skipping DCA: Amount $${usdValue} outside range $${filters.minAmount}-${filters.maxAmount}`);
+          return;
+        }
+      }
+
+      // Check useIncludeList with optional chaining
+      if (filters?.useIncludeList) {
+        if (!filters?.includedTokens?.includes(outputToken)) {
+          console.log(`Skipping DCA: Token ${outputToken} not in include list`);
+          return;
+        }
+      } else if (filters?.excludedTokens?.includes(outputToken)) {
+        console.log(`Skipping DCA: Token ${outputToken} in exclude list`);
+        return;
+      }
+
+      // Send notification to this user
+      // ... rest of the notification logic ...
+    }
+
     // Send notification and get message info
     const result = await telegramNotifier.sendNotification({
       text: messageText,

@@ -15,6 +15,23 @@ export interface MessageResult {
   chatId: number;
 }
 
+interface SettingsButton {
+  text: string;
+  callback_data: string;
+}
+
+// Add interface for user preferences
+interface UserPreferences {
+  chatId: number;
+  filters: {
+    minAmount: number;
+    maxAmount: number;
+    excludedTokens: string[];
+    includedTokens: string[];
+    useIncludeList: boolean;
+  };
+}
+
 export class TelegramNotifier {
   private bot: TelegramBot;
   private redisService: RedisService;
@@ -106,6 +123,229 @@ export class TelegramNotifier {
           : '❌ You are not subscribed to DCA notifications.\nUse /start to subscribe!'
       );
     });
+
+    // Set min amount
+    this.bot.onText(/\/setmin (\d+)/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const amount = parseInt(match?.[1] || '0');
+      await this.mongoService.updateUserPreferences(chatId, { minAmount: amount });
+      await this.bot.sendMessage(chatId, `✅ Minimum amount set to $${amount}`);
+    });
+
+    // Set max amount
+    this.bot.onText(/\/setmax (\d+)/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const amount = parseInt(match?.[1] || '0');
+      await this.mongoService.updateUserPreferences(chatId, { maxAmount: amount });
+      await this.bot.sendMessage(chatId, `✅ Maximum amount set to $${amount}`);
+    });
+
+    // Add token to exclude list
+    this.bot.onText(/\/exclude (.+)/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const token = match?.[1]?.trim();
+      if (!token) return;
+
+      const prefs = await this.mongoService.getUserPreferences(chatId);
+      if (!prefs?.filters) return;
+
+      const excludedTokens = [...new Set([...prefs.filters.excludedTokens, token])];
+      await this.mongoService.updateUserPreferences(chatId, { excludedTokens });
+      await this.bot.sendMessage(chatId, `✅ Token ${token} added to exclude list`);
+    });
+
+    // Add token to include list
+    this.bot.onText(/\/include (.+)/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const token = match?.[1]?.trim();
+      if (!token) return;
+
+      const prefs = await this.mongoService.getUserPreferences(chatId);
+      if (!prefs?.filters) return;
+
+      const includedTokens = [...new Set([...prefs.filters.includedTokens, token])];
+      await this.mongoService.updateUserPreferences(chatId, { includedTokens });
+      await this.bot.sendMessage(chatId, `✅ Token ${token} added to include list`);
+    });
+
+    // Toggle include list mode
+    this.bot.onText(/\/toggleinclude/, async (msg) => {
+      const chatId = msg.chat.id;
+      const prefs = await this.mongoService.getUserPreferences(chatId);
+      if (!prefs?.filters) return;
+
+      await this.mongoService.updateUserPreferences(chatId, {
+        useIncludeList: !prefs.filters.useIncludeList
+      });
+      await this.bot.sendMessage(
+        chatId, 
+        !prefs.filters.useIncludeList
+          ? '✅ Now showing only included tokens'
+          : '✅ Now showing all tokens except excluded'
+      );
+    });
+
+    // Show current filters
+    this.bot.onText(/\/filters/, async (msg) => {
+      const chatId = msg.chat.id;
+      const prefs = await this.mongoService.getUserPreferences(chatId);
+      if (!prefs?.filters) return;
+
+      // Ensure all required fields are present with default values
+      const filters = {
+        minAmount: prefs.filters.minAmount ?? 0,
+        maxAmount: prefs.filters.maxAmount ?? 1000000,
+        excludedTokens: prefs.filters.excludedTokens ?? [],
+        includedTokens: prefs.filters.includedTokens ?? [],
+        useIncludeList: prefs.filters.useIncludeList ?? false
+      };
+
+      const message = this.formatSettingsMessage(filters);
+      await this.bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+    });
+
+    // Add settings command
+    this.bot.onText(/\/settings/, async (msg) => {
+      const chatId = msg.chat.id;
+      await this.showSettingsMenu(chatId);
+    });
+
+    // Handle callback queries from buttons
+    this.bot.on('callback_query', async (query) => {
+      if (!query.message) return;
+      
+      const chatId = query.message.chat.id;
+      const data = query.data || '';
+
+      if (data.startsWith('set_')) {
+        await this.handleSettingsCallback(chatId, data);
+      }
+    });
+  }
+
+  private async showSettingsMenu(chatId: number) {
+    const prefs = await this.mongoService.getUserPreferences(chatId);
+    if (!prefs?.filters) return;
+
+    // Ensure all required fields are present with default values
+    const filters = {
+      minAmount: prefs.filters.minAmount ?? 0,
+      maxAmount: prefs.filters.maxAmount ?? 1000000,
+      excludedTokens: prefs.filters.excludedTokens ?? [],
+      includedTokens: prefs.filters.includedTokens ?? [],
+      useIncludeList: prefs.filters.useIncludeList ?? false
+    };
+
+    const keyboard = {
+      inline_keyboard: [
+        [
+          { text: '💰 Amount Range', callback_data: 'set_amount' }
+        ],
+        [
+          { text: '🚫 Excluded Tokens', callback_data: 'set_exclude' },
+          { text: '✅ Included Tokens', callback_data: 'set_include' }
+        ],
+        [
+          { 
+            text: filters.useIncludeList ? 'Mode: Include List ✅' : 'Mode: Exclude List 🚫', 
+            callback_data: 'set_toggle_mode' 
+          }
+        ],
+        [
+          { text: '📊 View Current Settings', callback_data: 'set_view' }
+        ]
+      ]
+    };
+
+    const message = this.formatSettingsMessage(filters);
+    await this.bot.sendMessage(chatId, message, {
+      parse_mode: 'Markdown',
+      reply_markup: keyboard
+    });
+  }
+
+  private formatSettingsMessage(filters: Required<UserPreferences['filters']>) {
+    return `
+🔧 *DCA Settings*
+
+Configure your DCA notifications preferences using the buttons below.
+
+Current Settings:
+• Amount Range: $${filters.minAmount} - $${filters.maxAmount}
+• Mode: ${filters.useIncludeList ? 'Show only included tokens' : 'Show all except excluded'}
+• Excluded Tokens: ${filters.excludedTokens.length}
+• Included Tokens: ${filters.includedTokens.length}`;
+  }
+
+  private async handleSettingsCallback(chatId: number, data: string) {
+    const prefs = await this.mongoService.getUserPreferences(chatId);
+    if (!prefs?.filters) return;
+
+    switch (data) {
+      case 'set_amount':
+        await this.bot.sendMessage(chatId, 
+          'Set amount range using:\n' +
+          '/setmin <amount> - Set minimum amount in USD\n' +
+          '/setmax <amount> - Set maximum amount in USD\n\n' +
+          'Example: /setmin 1000'
+        );
+        break;
+
+      case 'set_exclude':
+        await this.bot.sendMessage(chatId,
+          'Add tokens to exclude list using:\n' +
+          '/exclude <token_address>\n\n' +
+          'Current excluded tokens:\n' +
+          this.formatTokenList(prefs.filters.excludedTokens)
+        );
+        break;
+
+      case 'set_include':
+        await this.bot.sendMessage(chatId,
+          'Add tokens to include list using:\n' +
+          '/include <token_address>\n\n' +
+          'Current included tokens:\n' +
+          this.formatTokenList(prefs.filters.includedTokens)
+        );
+        break;
+
+      case 'set_toggle_mode':
+        await this.mongoService.updateUserPreferences(chatId, {
+          useIncludeList: !prefs.filters.useIncludeList
+        });
+        await this.showSettingsMenu(chatId);
+        break;
+
+      case 'set_view':
+        await this.showCurrentSettings(chatId);
+        break;
+    }
+  }
+
+  private formatTokenList(tokens: string[]): string {
+    return tokens.length > 0 
+      ? tokens.map(t => `• ${t}`).join('\n')
+      : 'None';
+  }
+
+  private async showCurrentSettings(chatId: number) {
+    const prefs = await this.mongoService.getUserPreferences(chatId);
+    if (!prefs?.filters) return;
+
+    const message = `
+🔧 *Current DCA Settings*
+
+💰 *Amount Range:* $${prefs.filters.minAmount} - $${prefs.filters.maxAmount}
+
+🚫 *Excluded Tokens:* ${this.formatTokenList(prefs.filters.excludedTokens)}
+
+✅ *Included Tokens:* ${this.formatTokenList(prefs.filters.includedTokens)}
+
+📋 *Mode:* ${prefs.filters.useIncludeList 
+  ? 'Showing only included tokens'
+  : 'Showing all except excluded'}`;
+
+    await this.bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
   }
 
   private setupAdminCommands() {
