@@ -215,52 +215,12 @@ export class TelegramNotifier {
       if (!query.message) return;
       
       const chatId = query.message.chat.id;
+      const messageId = query.message.message_id;
       const data = query.data || '';
 
       if (data.startsWith('set_')) {
-        await this.handleSettingsCallback(chatId, data);
+        await this.handleSettingsCallback(chatId, data, messageId);
       }
-    });
-  }
-
-  private async showSettingsMenu(chatId: number) {
-    const prefs = await this.mongoService.getUserPreferences(chatId);
-    if (!prefs?.filters) return;
-
-    // Ensure all required fields are present with default values
-    const filters = {
-      minAmount: prefs.filters.minAmount ?? 0,
-      maxAmount: prefs.filters.maxAmount ?? 1000000,
-      excludedTokens: prefs.filters.excludedTokens ?? [],
-      includedTokens: prefs.filters.includedTokens ?? [],
-      useIncludeList: prefs.filters.useIncludeList ?? false
-    };
-
-    const keyboard = {
-      inline_keyboard: [
-        [
-          { text: '💰 Amount Range', callback_data: 'set_amount' }
-        ],
-        [
-          { text: '🚫 Excluded Tokens', callback_data: 'set_exclude' },
-          { text: '✅ Included Tokens', callback_data: 'set_include' }
-        ],
-        [
-          { 
-            text: filters.useIncludeList ? 'Mode: Include List ✅' : 'Mode: Exclude List 🚫', 
-            callback_data: 'set_toggle_mode' 
-          }
-        ],
-        [
-          { text: '📊 View Current Settings', callback_data: 'set_view' }
-        ]
-      ]
-    };
-
-    const message = this.formatSettingsMessage(filters);
-    await this.bot.sendMessage(chatId, message, {
-      parse_mode: 'Markdown',
-      reply_markup: keyboard
     });
   }
 
@@ -268,56 +228,116 @@ export class TelegramNotifier {
     return `
 🔧 *DCA Settings*
 
-Configure your DCA notifications preferences using the buttons below.
+Configure your notification preferences:
 
-Current Settings:
-• Amount Range: $${filters.minAmount} - $${filters.maxAmount}
-• Mode: ${filters.useIncludeList ? 'Show only included tokens' : 'Show all except excluded'}
-• Excluded Tokens: ${filters.excludedTokens.length}
-• Included Tokens: ${filters.includedTokens.length}`;
+💰 *Amount Range:* $${filters.minAmount} - $${filters.maxAmount}
+_Receive notifications only for DCAs within this USD value range_
+
+📋 *Current Mode:* ${filters.useIncludeList ? '*Include List* ✅' : '*Exclude List* 🚫'}
+_Include List: Only show DCAs for specific tokens_
+_Exclude List: Show all DCAs except for specific tokens_
+
+🔒 *Token Lists:*
+• Excluded (${filters.excludedTokens.length}): _Tokens to ignore_
+• Included (${filters.includedTokens.length}): _Tokens to track_
+
+Use buttons below to modify settings.`;
   }
 
-  private async handleSettingsCallback(chatId: number, data: string) {
+  private async handleSettingsCallback(chatId: number, data: string, messageId: number) {
     const prefs = await this.mongoService.getUserPreferences(chatId);
     if (!prefs?.filters) return;
 
     switch (data) {
       case 'set_amount':
-        await this.bot.sendMessage(chatId, 
-          'Set amount range using:\n' +
-          '/setmin <amount> - Set minimum amount in USD\n' +
-          '/setmax <amount> - Set maximum amount in USD\n\n' +
-          'Example: /setmin 1000'
-        );
+        const amountMessage = `
+💰 *Amount Range Settings*
+
+Current range: $${prefs.filters.minAmount} - $${prefs.filters.maxAmount}
+
+Use these commands to update:
+• /setmin <amount> - Set minimum USD value
+• /setmax <amount> - Set maximum USD value
+
+Example: /setmin 1000
+
+_This helps filter out DCAs that are too small or too large_`;
+
+        await this.bot.editMessageText(amountMessage, {
+          chat_id: chatId,
+          message_id: messageId,
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '« Back to Settings', callback_data: 'set_back' }
+            ]]
+          }
+        });
         break;
 
       case 'set_exclude':
-        await this.bot.sendMessage(chatId,
-          'Add tokens to exclude list using:\n' +
-          '/exclude <token_address>\n\n' +
-          'Current excluded tokens:\n' +
-          this.formatTokenList(prefs.filters.excludedTokens)
-        );
+        const excludeMessage = `
+🚫 *Exclude List Settings*
+
+Current excluded tokens:
+${this.formatTokenList(prefs.filters.excludedTokens)}
+
+Use this command to add:
+• /exclude <token_address>
+
+_Tokens in this list will be ignored in notifications_
+${!prefs.filters.useIncludeList ? '_(Currently active)_' : '_(Not active in Include List mode)_'}`;
+
+        await this.bot.editMessageText(excludeMessage, {
+          chat_id: chatId,
+          message_id: messageId,
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '« Back to Settings', callback_data: 'set_back' }
+            ]]
+          }
+        });
         break;
 
       case 'set_include':
-        await this.bot.sendMessage(chatId,
-          'Add tokens to include list using:\n' +
-          '/include <token_address>\n\n' +
-          'Current included tokens:\n' +
-          this.formatTokenList(prefs.filters.includedTokens)
-        );
+        const includeMessage = `
+✅ *Include List Settings*
+
+Current included tokens:
+${this.formatTokenList(prefs.filters.includedTokens)}
+
+Use this command to add:
+• /include <token_address>
+
+_Only tokens in this list will be shown in notifications_
+${prefs.filters.useIncludeList ? '_(Currently active)_' : '_(Not active in Exclude List mode)_'}`;
+
+        await this.bot.editMessageText(includeMessage, {
+          chat_id: chatId,
+          message_id: messageId,
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '« Back to Settings', callback_data: 'set_back' }
+            ]]
+          }
+        });
         break;
 
       case 'set_toggle_mode':
         await this.mongoService.updateUserPreferences(chatId, {
           useIncludeList: !prefs.filters.useIncludeList
         });
-        await this.showSettingsMenu(chatId);
+        await this.showSettingsMenu(chatId, messageId);
+        break;
+
+      case 'set_back':
+        await this.showSettingsMenu(chatId, messageId);
         break;
 
       case 'set_view':
-        await this.showCurrentSettings(chatId);
+        await this.showCurrentSettings(chatId, messageId);
         break;
     }
   }
@@ -328,7 +348,7 @@ Current Settings:
       : 'None';
   }
 
-  private async showCurrentSettings(chatId: number) {
+  private async showCurrentSettings(chatId: number, messageId?: number) {
     const prefs = await this.mongoService.getUserPreferences(chatId);
     if (!prefs?.filters) return;
 
@@ -345,7 +365,20 @@ Current Settings:
   ? 'Showing only included tokens'
   : 'Showing all except excluded'}`;
 
-    await this.bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+    if (messageId) {
+      await this.bot.editMessageText(message, {
+        chat_id: chatId,
+        message_id: messageId,
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [[
+            { text: '« Back to Settings', callback_data: 'set_back' }
+          ]]
+        }
+      });
+    } else {
+      await this.bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+    }
   }
 
   private setupAdminCommands() {
@@ -558,5 +591,56 @@ Current Settings:
         console.error(`Error handling command ${command}:`, error);
       }
     });
+  }
+
+  private async showSettingsMenu(chatId: number, messageId?: number) {
+    const prefs = await this.mongoService.getUserPreferences(chatId);
+    if (!prefs?.filters) return;
+
+    // Ensure all required fields are present with default values
+    const filters = {
+      minAmount: prefs.filters.minAmount ?? 0,
+      maxAmount: prefs.filters.maxAmount ?? 1000000,
+      excludedTokens: prefs.filters.excludedTokens ?? [],
+      includedTokens: prefs.filters.includedTokens ?? [],
+      useIncludeList: prefs.filters.useIncludeList ?? false
+    };
+
+    const keyboard = {
+      inline_keyboard: [
+        [
+          { text: '💰 Amount Range', callback_data: 'set_amount' }
+        ],
+        [
+          { text: '🚫 Excluded Tokens', callback_data: 'set_exclude' },
+          { text: '✅ Included Tokens', callback_data: 'set_include' }
+        ],
+        [
+          { 
+            text: filters.useIncludeList ? 'Mode: Include List ✅' : 'Mode: Exclude List 🚫', 
+            callback_data: 'set_toggle_mode' 
+          }
+        ],
+        [
+          { text: '📊 View Current Settings', callback_data: 'set_view' }
+        ]
+      ]
+    };
+
+    const message = this.formatSettingsMessage(filters);
+
+    if (messageId) {
+      await this.bot.editMessageText(message, {
+        chat_id: chatId,
+        message_id: messageId,
+        parse_mode: 'Markdown',
+        reply_markup: keyboard
+      });
+    } else {
+      await this.bot.sendMessage(chatId, message, {
+        parse_mode: 'Markdown',
+        reply_markup: keyboard
+      });
+    }
   }
 }
