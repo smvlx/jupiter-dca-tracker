@@ -537,6 +537,38 @@ ${prefs.filters.useIncludeList ? '_(Currently active)_' : '_(Not active in Exclu
     }
   }
 
+  async sendMessageToUser(chatId: number, messageData: MessageWithButtons): Promise<MessageResult | null> {
+    try {
+      const inlineKeyboard = messageData.buttons.map(row =>
+        row.map(button => ({
+          text: button.text,
+          url: button.url
+        }))
+      );
+
+      const sent = await this.bot.sendMessage(chatId, messageData.text, {
+        parse_mode: 'Markdown',
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: inlineKeyboard
+        }
+      });
+
+      return {
+        messageId: sent.message_id,
+        chatId: sent.chat.id
+      };
+    } catch (error: any) {
+      if (error.response?.statusCode === 403) {
+        console.log(`Removing blocked user ${chatId}`);
+        await this.redisService.removeTelegramUser(chatId);
+      } else {
+        console.error(`Error sending message to ${chatId}:`, error);
+      }
+      return null;
+    }
+  }
+
   async sendCloseNotification(message: string, chatId: number, replyToMessageId: number): Promise<void> {
     try {
       await this.bot.sendMessage(chatId, message, {

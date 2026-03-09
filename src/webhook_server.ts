@@ -30,9 +30,9 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
 
-const MIN_TOKEN_AMOUNT_USD = 1000;    // $100 minimum for token inputs
-const MAX_TOKEN_AMOUNT_USD = 300000;  // $50k maximum for token inputs
-const MIN_SOL_AMOUNT = 10 * 1e9;    // 0.5 SOL minimum
+const MIN_TOKEN_AMOUNT_USD = 1000;    // $1,000 minimum for token inputs
+const MAX_TOKEN_AMOUNT_USD = 300000;  // $300,000 maximum for token inputs
+const MIN_SOL_AMOUNT = 10 * 1e9;     // 10 SOL minimum
 const MAX_SOL_AMOUNT = 500 * 1e9;    // 500 SOL maximum
 
 export function startWebhookServer(port: number, telegramNotifier: TelegramNotifier) {
@@ -314,8 +314,6 @@ ${data.userClosed ? '👤 *Closed by user*' : '✅ *Completed*'}
       ? `Every ${Math.round(frequencyInHours * 60)} minutes`
       : `Every ${frequencyInHours.toFixed(2)} hours`;
 
-    // Handle decimals based on input token
-    //const decimals = inputToken === SOL_MINT ? 1e9 : 1e6;
     const totalBuys = Math.floor(Number(event.inDeposited) / Number(event.inAmountPerCycle));
     const formattedAmount = (Number(event.inDeposited) / decimals).toFixed(2);
 
@@ -371,54 +369,51 @@ ${tokenFullInfo ? `• Liq: ${formatMarketValue(tokenFullInfo.liquidity)}` : ''}
       ]
     ];
 
+    // Send to each subscriber with per-user filtering
     const subscribers = await redisService.getAllTelegramUsers();
-    
+    let firstResult: { messageId: number; chatId: number } | null = null;
+
     for (const chatId of subscribers) {
       const userPrefs = await mongoService.getUserPreferences(chatId);
       if (!userPrefs) continue;
 
       const filters = userPrefs.filters;
-      
-      // Check amount
+
+      // Check amount against user preferences
       if (filters?.minAmount != null && filters?.maxAmount != null) {
         if (usdValue < filters.minAmount || usdValue > filters.maxAmount) {
-          console.log(`Skipping DCA: Amount $${usdValue} outside range $${filters.minAmount}-${filters.maxAmount}`);
-          return;
+          continue;
         }
       }
 
-      // Check useIncludeList with optional chaining
+      // Check token include/exclude lists
       if (filters?.useIncludeList) {
         if (!filters?.includedTokens?.includes(outputToken)) {
-          console.log(`Skipping DCA: Token ${outputToken} not in include list`);
-          return;
+          continue;
         }
       } else if (filters?.excludedTokens?.includes(outputToken)) {
-        console.log(`Skipping DCA: Token ${outputToken} in exclude list`);
-        return;
+        continue;
       }
 
       // Send notification to this user
-      // ... rest of the notification logic ...
+      const result = await telegramNotifier.sendMessageToUser(chatId, {
+        text: messageText,
+        buttons: buttons
+      });
+
+      if (!firstResult && result) {
+        firstResult = result;
+      }
     }
 
-    // Send notification and get message info
-    const result = await telegramNotifier.sendNotification({
-      text: messageText,
-      buttons: buttons
-    });
-
-    // Store in MongoDB with message info
+    // Store in MongoDB with first message info
     try {
       await mongoService.saveDcaOrder(
-        event, 
-        inputTokenInfo, 
-        tokenFullInfo, 
+        event,
+        inputTokenInfo,
+        tokenFullInfo,
         usdValue,
-        result ? { 
-          messageId: result.messageId, 
-          chatId: result.chatId 
-        } : undefined
+        firstResult || undefined
       );
     } catch (error: any) {
       console.error('Error storing DCA info in MongoDB:', error);
